@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'performance_profile.dart';
 
 enum ProjectStatus {
   created,
@@ -40,6 +41,8 @@ class Project extends Equatable {
   final int? durationMs;
   final String selectedModel;
   final ProjectStatus status;
+  final ExecutionMode executionMode;
+  final SubtitleOutputMode outputMode;
 
   const Project({
     required this.id,
@@ -55,6 +58,8 @@ class Project extends Equatable {
     this.durationMs,
     this.selectedModel = 'base',
     this.status = ProjectStatus.ready,
+    this.executionMode = ExecutionMode.local,
+    this.outputMode = SubtitleOutputMode.translatedOnly,
   });
 
   Project copyWith({
@@ -71,6 +76,8 @@ class Project extends Equatable {
     int? durationMs,
     String? selectedModel,
     ProjectStatus? status,
+    ExecutionMode? executionMode,
+    SubtitleOutputMode? outputMode,
   }) {
     return Project(
       id: id ?? this.id,
@@ -86,6 +93,8 @@ class Project extends Equatable {
       durationMs: durationMs ?? this.durationMs,
       selectedModel: selectedModel ?? this.selectedModel,
       status: status ?? this.status,
+      executionMode: executionMode ?? this.executionMode,
+      outputMode: outputMode ?? this.outputMode,
     );
   }
 
@@ -104,6 +113,8 @@ class Project extends Equatable {
       'duration_ms': durationMs,
       'selected_model': selectedModel,
       'status': status.name,
+      'execution_mode': executionMode.name,
+      'output_mode': outputMode.name,
     };
   }
 
@@ -129,6 +140,8 @@ class Project extends Equatable {
       durationMs: map['duration_ms'] as int?,
       selectedModel: map['selected_model'] as String? ?? 'base',
       status: parseStatus(map['status'] as String?),
+      executionMode: ExecutionMode.fromName(map['execution_mode'] as String?),
+      outputMode: SubtitleOutputMode.fromName(map['output_mode'] as String?),
     );
   }
 
@@ -147,5 +160,7 @@ class Project extends Equatable {
         durationMs,
         selectedModel,
         status,
+        executionMode,
+        outputMode,
       ];
 }

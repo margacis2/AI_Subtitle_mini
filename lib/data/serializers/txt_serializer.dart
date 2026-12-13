@@ -8,6 +8,31 @@ enum TxtImportMode {
 class TxtSerializer {
   TxtSerializer._();
 
+  static String serialize(List<SubtitleCue> cues, {bool includeTimestamps = false}) {
+    final buffer = StringBuffer();
+    for (final cue in cues) {
+      final text = cue.text.trim();
+      if (text.isEmpty) continue;
+      if (includeTimestamps) {
+        final startSec = cue.startMs / 1000.0;
+        final endSec = cue.endMs / 1000.0;
+        buffer.writeln('[${_fmtSec(startSec)} --> ${_fmtSec(endSec)}] $text');
+      } else {
+        buffer.writeln(text);
+      }
+    }
+    return buffer.toString();
+  }
+
+  static String _fmtSec(double sec) {
+    final total = sec.floor();
+    final h = total ~/ 3600;
+    final m = (total % 3600) ~/ 60;
+    final s = total % 60;
+    final ms = ((sec - total) * 1000).round().clamp(0, 999);
+    return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}.${ms.toString().padLeft(3, '0')}';
+  }
+
   static final RegExp _timestampPattern = RegExp(
     r'(?:\[?(\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?)\]?\s*(?:-->|-|to)\s*\[?(\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?)\]?)',
     caseSensitive: false,

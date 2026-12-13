@@ -5,6 +5,8 @@ import '../../../domain/entities/processing_job.dart';
 class JobDetailsSheet extends StatelessWidget {
   final ProcessingJob job;
   final VoidCallback onRetry;
+  final VoidCallback? onPause;
+  final VoidCallback? onResume;
   final VoidCallback onCancel;
   final VoidCallback onDelete;
 
@@ -12,6 +14,8 @@ class JobDetailsSheet extends StatelessWidget {
     super.key,
     required this.job,
     required this.onRetry,
+    this.onPause,
+    this.onResume,
     required this.onCancel,
     required this.onDelete,
   });
@@ -39,19 +43,20 @@ class JobDetailsSheet extends StatelessWidget {
               IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           ListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(job.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-            subtitle: Text('ID: ${job.id}'),
+            subtitle: Text('${job.executionMode.displayName} · Profile: ${job.performanceProfile.displayName} · Priority: ${job.priority}'),
           ),
           const Divider(),
           _infoRow('Current Stage', job.stage.displayName),
           _infoRow('Progress', '${(job.progress * 100).toInt()}%'),
+          _infoRow('Model', job.selectedModel.toUpperCase()),
           if (job.formattedElapsed != null) _infoRow('Elapsed Time', job.formattedElapsed!),
           if (job.formattedEta != null) _infoRow('Estimated Remaining', job.formattedEta!),
-          if (job.formattedEstimatedTotal != null) _infoRow('Estimated Total', job.formattedEstimatedTotal!),
           if (job.formattedAudioDuration != null) _infoRow('Audio Duration', job.formattedAudioDuration!),
+          if (job.rtf != null) _infoRow('Real-Time Factor', '${job.rtf!.toStringAsFixed(2)}x'),
           if (job.currentChunk != null && job.totalChunks != null && job.totalChunks! > 1)
             _infoRow('Audio Segment', 'Chunk ${job.currentChunk} of ${job.totalChunks}'),
           if (job.currentStep != null) _infoRow('Current Step', job.currentStep!),
@@ -76,11 +81,11 @@ class JobDetailsSheet extends StatelessWidget {
           const SizedBox(height: 20),
           Row(
             children: [
-              if (job.stage == JobStage.failed) ...[
+              if (job.stage == JobStage.failed || job.stage == JobStage.cancelled) ...[
                 Expanded(
                   child: FilledButton.icon(
                     icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('Retry Job'),
+                    label: const Text('Retry'),
                     onPressed: () {
                       Navigator.pop(context);
                       onRetry();
@@ -89,11 +94,37 @@ class JobDetailsSheet extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
               ],
-              if (job.stage.isActive) ...[
+              if ((job.stage == JobStage.paused || job.stage == JobStage.recoverable) && onResume != null) ...[
+                Expanded(
+                  child: FilledButton.icon(
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    label: const Text('Resume'),
+                    onPressed: () {
+                      Navigator.pop(context);
+                      onResume!();
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              if (job.stage.isActive && onPause != null) ...[
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    icon: const Icon(Icons.pause_rounded),
+                    label: const Text('Pause'),
+                    onPressed: () {
+                      Navigator.pop(context);
+                      onPause!();
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              if (job.stage.isActive || job.stage == JobStage.paused) ...[
                 Expanded(
                   child: OutlinedButton.icon(
                     icon: const Icon(Icons.cancel_outlined),
-                    label: const Text('Cancel Job'),
+                    label: const Text('Cancel'),
                     onPressed: () {
                       Navigator.pop(context);
                       onCancel();
@@ -124,7 +155,14 @@ class JobDetailsSheet extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label, style: const TextStyle(color: Colors.grey)),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
         ],
       ),
     );

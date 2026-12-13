@@ -45,3 +45,6 @@ app.*.map.json
 /android/app/release
 
 *.apk
+
+/android/build/
+/android/native/rust/target/

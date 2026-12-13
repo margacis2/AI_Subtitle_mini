@@ -1,10 +1,8 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:isolate';
-import 'dart:math';
 import 'package:flutter/foundation.dart';
-import 'package:onnxruntime/onnxruntime.dart';
-import '../../native/translation/unigram_tokenizer.dart';
+import '../../native/translation/onnx_translation_engine.dart';
+import '../entities/performance_profile.dart';
 import '../entities/subtitle_cue.dart';
 
 sealed class TranslationEvent {}
@@ -50,6 +48,7 @@ class _WorkerParams {
   final String sourceLang;
   final String targetLang;
   final String packLocalPath;
+  final SubtitleOutputMode outputMode;
   final List<int>? retryCueIndexes;
 
   const _WorkerParams({
@@ -58,6 +57,7 @@ class _WorkerParams {
     required this.sourceLang,
     required this.targetLang,
     required this.packLocalPath,
+    required this.outputMode,
     this.retryCueIndexes,
   });
 }
@@ -78,6 +78,7 @@ class BackgroundTranslationService {
     required String sourceLang,
     required String targetLang,
     required String packLocalPath,
+    SubtitleOutputMode outputMode = SubtitleOutputMode.translatedOnly,
     List<int>? retryCueIndexes,
   }) {
     final controller = StreamController<TranslationEvent>.broadcast();
@@ -94,23 +95,21 @@ class BackgroundTranslationService {
         isolate?.kill(priority: Isolate.immediate);
       } catch (_) {}
       receivePort.close();
-      if (!controller.isClosed) {
-        controller.close();
-      }
+      if (!controller.isClosed) controller.close();
     }
 
-    final rawCues = cues.map((c) => c.toMap()).toList();
     final params = _WorkerParams(
       sendPort: receivePort.sendPort,
-      rawCues: rawCues,
+      rawCues: cues.map((c) => c.toMap()).toList(),
       sourceLang: sourceLang,
       targetLang: targetLang,
       packLocalPath: packLocalPath,
+      outputMode: outputMode,
       retryCueIndexes: retryCueIndexes,
     );
 
-    Isolate.spawn<_WorkerParams>(_workerEntryPoint, params).then((spawnedIsolate) {
-      isolate = spawnedIsolate;
+    Isolate.spawn<_WorkerParams>(_workerEntryPoint, params).then((spawned) {
+      isolate = spawned;
     }).catchError((err) {
       if (!controller.isClosed) {
         controller.add(TranslationErrorEvent('Failed to spawn translation worker: $err'));
@@ -169,50 +168,20 @@ class BackgroundTranslationService {
     );
   }
 
-  static void _workerEntryPoint(_WorkerParams params) async {
+  static Future<void> _workerEntryPoint(_WorkerParams params) async {
     final controlPort = ReceivePort();
     params.sendPort.send(controlPort.sendPort);
 
     bool cancelRequested = false;
     controlPort.listen((msg) {
-      if (msg == 'cancel') {
-        cancelRequested = true;
-      }
+      if (msg == 'cancel') cancelRequested = true;
     });
 
-    final packDir = params.packLocalPath;
-    final encoderFile = File('$packDir/encoder_model_quantized.onnx');
-    final decoderFile = File('$packDir/decoder_model_quantized.onnx');
-    final tokenizerFile = File('$packDir/tokenizer.json');
-
-    if (!encoderFile.existsSync() || !decoderFile.existsSync() || !tokenizerFile.existsSync()) {
-      params.sendPort.send({
-        'type': 'error',
-        'error': 'Neural language pack files not found at: $packDir',
-      });
-      return;
-    }
-
-    OrtSessionOptions? sessionOptions;
-    OrtSession? encoderSession;
-    OrtSession? decoderSession;
-    UnigramTokenizer? tokenizer;
-
+    final engine = OnnxTranslationEngine();
     try {
-      OrtEnv.instance.init();
-      sessionOptions = OrtSessionOptions()
-        ..setInterOpNumThreads(1)
-        ..setIntraOpNumThreads(2)
-        ..setSessionGraphOptimizationLevel(GraphOptimizationLevel.ortEnableAll);
-
-      encoderSession = OrtSession.fromFile(encoderFile, sessionOptions);
-      decoderSession = OrtSession.fromFile(decoderFile, sessionOptions);
-      tokenizer = await UnigramTokenizer.fromFile(tokenizerFile.path);
+      await engine.loadPack(params.packLocalPath);
     } catch (e) {
-      params.sendPort.send({
-        'type': 'error',
-        'error': 'Failed to initialize ONNX sessions: $e',
-      });
+      params.sendPort.send({'type': 'error', 'error': e.toString()});
       return;
     }
 
@@ -230,56 +199,56 @@ class BackgroundTranslationService {
       final cue = SubtitleCue.fromMap(cueMap);
 
       if (retrySet != null && !retrySet.contains(cue.cueIndex)) {
-        // Skip if not in retry set
         results.add(cueMap);
         continue;
       }
 
-      final text = cue.text.trim();
-      if (text.isEmpty) {
+      final sourceText = (cue.originalText ?? cue.text).trim();
+      if (sourceText.isEmpty) {
         results.add(cueMap);
         continue;
       }
 
       Map<String, dynamic>? updatedCueMap;
       try {
-        final translatedText = _translateTextInWorker(
-          text: text,
+        final translatedText = await engine.translateText(
+          text: sourceText,
           sourceLang: params.sourceLang,
           targetLang: params.targetLang,
-          tokenizer: tokenizer,
-          encoderSession: encoderSession,
-          decoderSession: decoderSession,
+          packLocalPath: params.packLocalPath,
+          cueIndex: cue.cueIndex,
         );
 
+        final displayText = params.outputMode == SubtitleOutputMode.bilingual
+            ? '$sourceText\n$translatedText'
+            : translatedText;
+
         final updatedCue = cue.copyWith(
-          text: translatedText,
-          originalText: cue.originalText ?? cue.text,
+          text: displayText,
+          originalText: sourceText,
         );
         updatedCueMap = updatedCue.toMap();
         results.add(updatedCueMap);
         successCount++;
       } catch (err) {
         failedCount++;
-        // Preserve original cue on failure
         results.add(cueMap);
         if (kDebugMode) {
           debugPrint('Worker translation error on cue #${cue.cueIndex}: $err');
         }
       }
 
-      // Calculate ETA
       final elapsedMs = stopwatch.elapsedMilliseconds;
       int? etaMs;
-      if (successCount + failedCount > 0) {
-        final avgMs = elapsedMs / (successCount + failedCount);
-        final remaining = totalCues - (successCount + failedCount);
-        etaMs = (avgMs * remaining).round();
+      final done = successCount + failedCount;
+      if (done > 0) {
+        final avgMs = elapsedMs / done;
+        etaMs = (avgMs * (totalCues - done)).round();
       }
 
       params.sendPort.send({
         'type': 'progress',
-        'completed': successCount + failedCount,
+        'completed': done,
         'total': totalCues,
         'failed': failedCount,
         'lastCue': updatedCueMap,
@@ -289,12 +258,7 @@ class BackgroundTranslationService {
     }
 
     stopwatch.stop();
-
-    try {
-      encoderSession.release();
-      decoderSession.release();
-      sessionOptions.release();
-    } catch (_) {}
+    engine.dispose();
 
     params.sendPort.send({
       'type': 'finished',
@@ -302,200 +266,5 @@ class BackgroundTranslationService {
       'success': successCount,
       'failed': failedCount,
     });
-  }
-
-  static String _translateTextInWorker({
-    required String text,
-    required String sourceLang,
-    required String targetLang,
-    required UnigramTokenizer tokenizer,
-    required OrtSession encoderSession,
-    required OrtSession decoderSession,
-  }) {
-    final clean = text.trim();
-    if (clean.isEmpty) return clean;
-
-    final src = sourceLang == 'auto' ? 'en' : sourceLang.toLowerCase();
-    final tgt = targetLang.toLowerCase();
-    if (src == tgt) return clean;
-
-    // Mixed-language segmentation
-    final segments = _segmentDialogue(clean, src, tgt);
-    if (segments.length == 1 && segments[0].isSource) {
-      return _runSeq2SeqInWorker(
-        text: clean,
-        tokenizer: tokenizer,
-        encoderSession: encoderSession,
-        decoderSession: decoderSession,
-      );
-    }
-
-    final translatedParts = <String>[];
-    for (final seg in segments) {
-      if (seg.isSource) {
-        final part = _runSeq2SeqInWorker(
-          text: seg.text,
-          tokenizer: tokenizer,
-          encoderSession: encoderSession,
-          decoderSession: decoderSession,
-        );
-        translatedParts.add(part);
-      } else {
-        translatedParts.add(seg.text);
-      }
-    }
-
-    return _stitch(translatedParts);
-  }
-
-  static String _runSeq2SeqInWorker({
-    required String text,
-    required UnigramTokenizer tokenizer,
-    required OrtSession encoderSession,
-    required OrtSession decoderSession,
-  }) {
-    final inputTokens = tokenizer.encode(text);
-    if (inputTokens.isEmpty) return text;
-
-    final runOptions = OrtRunOptions();
-    OrtValueTensor? encInput;
-    OrtValueTensor? encMask;
-    List<OrtValue?>? encOutputs;
-
-    try {
-      final seqLen = inputTokens.length;
-      final encShape = [1, seqLen];
-      encInput = OrtValueTensor.createTensorWithDataList(inputTokens, encShape);
-      encMask = OrtValueTensor.createTensorWithDataList(List.filled(seqLen, 1), encShape);
-
-      final encInputs = <String, OrtValue>{
-        'input_ids': encInput,
-        'attention_mask': encMask,
-      };
-
-      encOutputs = encoderSession.run(runOptions, encInputs);
-      if (encOutputs.isEmpty || encOutputs[0] == null) {
-        return text;
-      }
-      final encoderHiddenStates = encOutputs[0]!;
-
-      final startToken = tokenizer.padTokenId;
-      final generatedIds = <int>[startToken];
-      final maxLen = min(seqLen * 3 + 20, 128);
-
-      for (int step = 0; step < maxLen; step++) {
-        final decInput = OrtValueTensor.createTensorWithDataList(generatedIds, [1, generatedIds.length]);
-        final decInputs = <String, OrtValue>{
-          'input_ids': decInput,
-          'encoder_hidden_states': encoderHiddenStates,
-          'encoder_attention_mask': encMask,
-        };
-
-        final decOutputs = decoderSession.run(runOptions, decInputs);
-        decInput.release();
-
-        if (decOutputs.isEmpty || decOutputs[0] == null) {
-          break;
-        }
-
-        final logitsVal = decOutputs[0]!.value;
-        decOutputs[0]!.release();
-
-        int bestId = tokenizer.eosTokenId;
-        if (logitsVal is List && logitsVal.isNotEmpty) {
-          final batch0 = logitsVal[0];
-          if (batch0 is List && batch0.isNotEmpty) {
-            final lastStep = batch0.last;
-            if (lastStep is List) {
-              double maxLogit = -double.infinity;
-              for (int id = 0; id < lastStep.length; id++) {
-                if (id == tokenizer.padTokenId || id == tokenizer.unkTokenId) {
-                  continue;
-                }
-                final logit = (lastStep[id] as num).toDouble();
-                if (logit > maxLogit) {
-                  maxLogit = logit;
-                  bestId = id;
-                }
-              }
-            }
-          }
-        }
-
-        if (bestId == tokenizer.eosTokenId) {
-          break;
-        }
-
-        generatedIds.add(bestId);
-      }
-
-      runOptions.release();
-
-      final outputIds = generatedIds.where((id) => id != tokenizer.padTokenId && id != tokenizer.eosTokenId).toList();
-      if (outputIds.isEmpty) {
-        return text;
-      }
-
-      final translated = tokenizer.decode(outputIds).trim();
-      return translated.isNotEmpty ? translated : text;
-    } catch (_) {
-      return text;
-    } finally {
-      encInput?.release();
-      encMask?.release();
-      if (encOutputs != null) {
-        for (final v in encOutputs) {
-          v?.release();
-        }
-      }
-    }
-  }
-
-  static List<({String text, bool isSource})> _segmentDialogue(String text, String srcLang, String tgtLang) {
-    if (srcLang == 'ja' || srcLang == 'zh' || srcLang == 'ko') {
-      final foreignScriptRegex = RegExp(r'[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f\uac00-\ud7af]');
-      final tokens = text.split(' ');
-      final List<({String text, bool isSource})> segments = [];
-      String currentBuffer = '';
-      bool? currentIsSource;
-
-      for (final token in tokens) {
-        final hasForeign = foreignScriptRegex.hasMatch(token);
-        if (currentIsSource == null) {
-          currentIsSource = hasForeign;
-          currentBuffer = token;
-        } else if (currentIsSource == hasForeign) {
-          currentBuffer += ' $token';
-        } else {
-          segments.add((text: currentBuffer, isSource: currentIsSource));
-          currentBuffer = token;
-          currentIsSource = hasForeign;
-        }
-      }
-      if (currentBuffer.isNotEmpty && currentIsSource != null) {
-        segments.add((text: currentBuffer, isSource: currentIsSource));
-      }
-      return segments.isNotEmpty ? segments : [(text: text, isSource: true)];
-    }
-    return [(text: text, isSource: true)];
-  }
-
-  static String _stitch(List<String> parts) {
-    final buffer = StringBuffer();
-    for (int i = 0; i < parts.length; i++) {
-      final part = parts[i].trim();
-      if (part.isEmpty) continue;
-      if (buffer.isNotEmpty) {
-        final lastChar = buffer.toString()[buffer.length - 1];
-        if (lastChar != ' ' && !RegExp(r'[,.:;?!]').hasMatch(part[0])) {
-          buffer.write(' ');
-        }
-      }
-      buffer.write(part);
-    }
-    return buffer.toString()
-        .replaceAll(RegExp(r'\s+([,.:;?!])'), r'$1')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
   }
 }

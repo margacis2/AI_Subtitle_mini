@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:ffmpeg_kit_flutter_new_min/ffprobe_kit.dart';
 import 'package:path/path.dart' as p;
+import '../bindings/native_engine_ffi.dart';
 
 class MediaMetadata {
   final String fileName;
@@ -11,6 +13,7 @@ class MediaMetadata {
   final int? sampleRate;
   final int? channels;
   final bool hasVideo;
+  final bool hasAudio;
 
   const MediaMetadata({
     required this.fileName,
@@ -21,6 +24,7 @@ class MediaMetadata {
     this.sampleRate,
     this.channels,
     this.hasVideo = true,
+    this.hasAudio = true,
   });
 
   String get formattedFileSize {
@@ -32,9 +36,9 @@ class MediaMetadata {
   }
 
   String get formattedDuration {
-    if (durationMs == null || durationMs! <= 0) return '00:00';
+    if (durationMs == null || durationMs! <= 0) return 'Unknown';
     final totalSec = durationMs! ~/ 1000;
-    final minutes = (totalSec ~/ 60).toString().padLeft(2, '0');
+    final minutes = ((totalSec % 3600) ~/ 60).toString().padLeft(2, '0');
     final seconds = (totalSec % 60).toString().padLeft(2, '0');
     final hours = totalSec ~/ 3600;
     if (hours > 0) {
@@ -56,30 +60,88 @@ class MediaInspector {
     }
 
     final size = await file.length();
+    if (size <= 0) {
+      throw Exception('Media file is empty: $filePath');
+    }
+
     final name = p.basename(filePath);
     final ext = p.extension(filePath).toLowerCase();
-
-    final isAudioOnly = ['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg'].contains(ext);
+    final isAudioExt = ['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg', '.opus', '.wma'].contains(ext);
 
     int? durationMs;
+    String? audioCodec;
+    int? sampleRate;
+    int? channels;
+    bool hasVideo = !isAudioExt;
+    bool hasAudio = true;
 
-    // 1. Try ffprobe if available in environment
-    try {
-      final probeResult = await Process.run('ffprobe', [
-        '-v', 'error',
-        '-show_entries', 'format=duration',
-        '-of', 'default=noprint_wrappers=1:nokey=1',
-        filePath,
-      ]);
-      if (probeResult.exitCode == 0) {
-        final sec = double.tryParse((probeResult.stdout as String).trim());
-        if (sec != null && sec > 0) {
-          durationMs = (sec * 1000).toInt();
+    // 1. On Android/iOS, use embedded FFprobeKit directly (no Process.run shell hack)
+    if (Platform.isAndroid || Platform.isIOS) {
+      try {
+        final session = await FFprobeKit.getMediaInformation(filePath);
+        final info = session.getMediaInformation();
+        if (info != null) {
+          final durStr = info.getDuration();
+          if (durStr != null) {
+            final sec = double.tryParse(durStr);
+            if (sec != null && sec > 0) {
+              durationMs = (sec * 1000).round();
+            }
+          }
+          final streams = info.getStreams();
+          bool foundAudio = false;
+          bool foundVideo = false;
+          for (final s in streams) {
+            final type = s.getType()?.toLowerCase();
+            if (type == 'audio') {
+              foundAudio = true;
+              audioCodec ??= s.getCodec();
+              final srStr = s.getSampleRate();
+              if (srStr != null) sampleRate ??= int.tryParse(srStr);
+              final props = s.getAllProperties();
+              if (props != null && props['channels'] is int) {
+                channels ??= props['channels'] as int;
+              }
+            } else if (type == 'video') {
+              foundVideo = true;
+            }
+          }
+          hasAudio = foundAudio || isAudioExt;
+          hasVideo = foundVideo;
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
 
-    // 2. Pure-Dart embedded metadata parser (fast, on-device, zero-dependency)
+    // 2. Native C++ WAV inspection for WAV files
+    if ((durationMs == null || durationMs <= 0) && ext == '.wav') {
+      final nativeWav = NativeEngineFfi().inspectWav(filePath);
+      if (nativeWav != null && nativeWav.valid) {
+        durationMs = nativeWav.durationMs;
+        sampleRate = nativeWav.sampleRate;
+        channels = nativeWav.channels;
+        audioCodec = 'pcm';
+      }
+    }
+
+    // 3. Desktop CLI ffprobe fallback (when running tests on PC)
+    if ((durationMs == null || durationMs <= 0) && !Platform.isAndroid && !Platform.isIOS) {
+      try {
+        final probeResult = await Process.run('ffprobe', [
+          '-v', 'error',
+          '-show_entries', 'format=duration',
+          '-of', 'default=noprint_wrappers=1:nokey=1',
+          filePath,
+        ]);
+        if (probeResult.exitCode == 0) {
+          final sec = double.tryParse((probeResult.stdout as String).trim());
+          if (sec != null && sec > 0) {
+            durationMs = (sec * 1000).round();
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 4. Pure-Dart header parser for WAV / MP4 / MP3
     if (durationMs == null || durationMs <= 0) {
       try {
         if (ext == '.wav') {
@@ -92,25 +154,16 @@ class MediaInspector {
       } catch (_) {}
     }
 
-    // 3. Fallback heuristic based on size
-    if (durationMs == null || durationMs <= 0) {
-      if (isAudioOnly) {
-        // Assume ~128kbps audio (16000 bytes/sec)
-        final sec = (size / 16000).round().clamp(5, 7200);
-        durationMs = sec * 1000;
-      } else {
-        // Assume ~1.5 Mbps video (187500 bytes/sec)
-        final sec = (size / 187500).round().clamp(5, 7200);
-        durationMs = sec * 1000;
-      }
-    }
-
     return MediaMetadata(
       fileName: name,
       filePath: filePath,
       fileSizeBytes: size,
       durationMs: durationMs,
-      hasVideo: !isAudioOnly,
+      audioCodec: audioCodec,
+      sampleRate: sampleRate,
+      channels: channels,
+      hasVideo: hasVideo,
+      hasAudio: hasAudio,
     );
   }
 
@@ -137,7 +190,6 @@ class MediaInspector {
     try {
       final fileSize = await file.length();
       int pos = 0;
-      // Read atom by atom looking for 'moov' -> 'mvhd'
       while (pos < fileSize && pos < 50 * 1024 * 1024) {
         await raf.setPosition(pos);
         final header = await raf.read(8);
@@ -155,7 +207,6 @@ class MediaInspector {
         if (atomSize <= 0) break;
 
         if (atomType == 'moov') {
-          // Inside moov, search for mvhd
           int moovPos = pos + 8;
           final moovEnd = pos + atomSize;
           while (moovPos < moovEnd) {
@@ -203,7 +254,6 @@ class MediaInspector {
     try {
       final bytes = await raf.read(4096);
       int offset = 0;
-      // Skip ID3v2 if present
       if (bytes.length >= 10 && bytes[0] == 0x49 && bytes[1] == 0x44 && bytes[2] == 0x33) {
         final id3Size = (bytes[6] << 21) | (bytes[7] << 14) | (bytes[8] << 7) | bytes[9];
         offset = 10 + id3Size;
@@ -222,7 +272,6 @@ class MediaInspector {
   int? _estimateMp3Duration(int audioBytes, List<int> bytes) {
     for (int i = 0; i < bytes.length - 4; i++) {
       if (bytes[i] == 0xFF && (bytes[i + 1] & 0xE0) == 0xE0) {
-        // MPEG audio frame
         final bitrateIndex = (bytes[i + 2] >> 4) & 0x0F;
         const bitrates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
         final bitrate = (bitrateIndex < bitrates.length ? bitrates[bitrateIndex] : 128) * 1000;
@@ -231,7 +280,6 @@ class MediaInspector {
         }
       }
     }
-    // Default ~128 kbps
     return ((audioBytes * 8 * 1000) / 128000).round();
   }
 }

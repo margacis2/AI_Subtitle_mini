@@ -1,0 +1,361 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:dio/dio.dart';
+import '../../core/platform/secure_storage_service.dart';
+import '../../domain/entities/performance_profile.dart';
+import '../../domain/entities/server_config.dart';
+import '../../domain/entities/subtitle_cue.dart';
+
+class ServerConnectionStatus {
+  final bool ok;
+  final int latencyMs;
+  final String message;
+  final List<String> availableModels;
+  final String? deviceAccelerator;
+
+  const ServerConnectionStatus({
+    required this.ok,
+    required this.latencyMs,
+    required this.message,
+    this.availableModels = const [],
+    this.deviceAccelerator,
+  });
+}
+
+class AiServerClient {
+  static final AiServerClient _instance = AiServerClient._internal();
+  factory AiServerClient() => _instance;
+  AiServerClient._internal();
+
+  static String secretKeyForServer(String serverId) => 'ai_server_secret_$serverId';
+
+  Future<void> saveApiKey(String serverId, String apiKey) async {
+    final trimmed = apiKey.trim();
+    if (trimmed.isEmpty) {
+      await SecureStorageService().deleteSecret(secretKeyForServer(serverId));
+    } else {
+      await SecureStorageService().writeSecret(secretKeyForServer(serverId), trimmed);
+    }
+  }
+
+  Future<String?> readApiKey(String serverId) async {
+    return await SecureStorageService().readSecret(secretKeyForServer(serverId));
+  }
+
+  Dio _buildDio(AiServerConfig config, String? apiKey) {
+    final headers = <String, dynamic>{};
+    if (apiKey != null && apiKey.isNotEmpty) {
+      final headerName = config.authHeaderName.trim().isEmpty ? 'Authorization' : config.authHeaderName.trim();
+      headers[headerName] = headerName.toLowerCase() == 'authorization' && !apiKey.startsWith('Bearer ')
+          ? 'Bearer $apiKey'
+          : apiKey;
+    }
+
+    return Dio(BaseOptions(
+      baseUrl: config.effectiveEndpoint,
+      connectTimeout: Duration(seconds: config.timeoutSeconds.clamp(10, 600)),
+      receiveTimeout: Duration(seconds: config.timeoutSeconds.clamp(15, 900)),
+      sendTimeout: Duration(seconds: config.timeoutSeconds.clamp(15, 900)),
+      headers: headers,
+    ));
+  }
+
+  Future<T> _withRetry<T>(int retries, Future<T> Function() fn) async {
+    int attempt = 0;
+    while (true) {
+      try {
+        return await fn();
+      } on DioException catch (e) {
+        attempt++;
+        final statusCode = e.response?.statusCode ?? 0;
+        final isRetryable = statusCode == 0 || statusCode == 429 || statusCode >= 500;
+        if (!isRetryable || attempt > retries) {
+          rethrow;
+        }
+        await Future.delayed(Duration(milliseconds: 800 * (1 << (attempt - 1))));
+      }
+    }
+  }
+
+  Future<ServerConnectionStatus> testConnection(AiServerConfig config, {String? overrideApiKey}) async {
+    final endpoint = config.effectiveEndpoint;
+    if (endpoint.isEmpty) {
+      return const ServerConnectionStatus(
+        ok: false,
+        latencyMs: 0,
+        message: 'Server URL is empty.',
+      );
+    }
+
+    final key = overrideApiKey ?? await readApiKey(config.id);
+    final dio = _buildDio(config, key);
+    final sw = Stopwatch()..start();
+
+    try {
+      final path = config.apiFormat == ServerApiFormat.aiSubServer ? '/api/v1/health' : '/v1/models';
+      final resp = await dio.get(path);
+      sw.stop();
+
+      final data = resp.data;
+      final models = <String>[];
+      String? accel;
+
+      if (data is Map) {
+        if (data['models'] is List) {
+          for (final m in data['models'] as List) {
+            if (m is String) models.add(m);
+          }
+        } else if (data['data'] is List) {
+          for (final m in data['data'] as List) {
+            if (m is Map && m['id'] != null) models.add(m['id'].toString());
+          }
+        }
+        if (data['device'] != null) accel = data['device'].toString();
+      }
+
+      return ServerConnectionStatus(
+        ok: true,
+        latencyMs: sw.elapsedMilliseconds,
+        message: 'Connected (${resp.statusCode}) in ${sw.elapsedMilliseconds} ms',
+        availableModels: models,
+        deviceAccelerator: accel,
+      );
+    } on DioException catch (e) {
+      sw.stop();
+      final status = e.response?.statusCode;
+      final detail = status != null ? 'HTTP $status' : (e.message ?? 'Connection failed');
+      return ServerConnectionStatus(
+        ok: false,
+        latencyMs: sw.elapsedMilliseconds,
+        message: 'Connection failed: $detail',
+      );
+    } catch (e) {
+      sw.stop();
+      return ServerConnectionStatus(
+        ok: false,
+        latencyMs: sw.elapsedMilliseconds,
+        message: 'Connection error: $e',
+      );
+    } finally {
+      dio.close();
+    }
+  }
+
+  Future<List<SubtitleCue>> transcribeRemote({
+    required AiServerConfig config,
+    required String audioPath,
+    required String projectId,
+    required String language,
+    void Function(double progress, String status)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    final file = File(audioPath);
+    if (!await file.exists()) {
+      throw Exception('Audio file not found: $audioPath');
+    }
+
+    final apiKey = await readApiKey(config.id);
+    final dio = _buildDio(config, apiKey);
+    final cancelToken = CancelToken();
+
+    try {
+      onProgress?.call(0.15, 'Uploading audio to ${config.name}...');
+
+      final endpointPath = config.apiFormat == ServerApiFormat.aiSubServer
+          ? '/api/v1/transcribe'
+          : '/v1/audio/transcriptions';
+
+      final responseData = await _withRetry(config.retryCount, () async {
+        if (isCancelled?.call() == true) {
+          cancelToken.cancel('Cancelled by user');
+          throw Exception('Job cancelled by user.');
+        }
+
+        final formMap = <String, dynamic>{
+          'file': await MultipartFile.fromFile(audioPath, filename: file.uri.pathSegments.last),
+          'model': config.transcriptionModelId,
+          if (language.isNotEmpty && language != 'auto') 'language': language,
+          if (config.apiFormat == ServerApiFormat.openAiCompatible) 'response_format': 'verbose_json',
+        };
+
+        final resp = await dio.post(
+          endpointPath,
+          data: FormData.fromMap(formMap),
+          cancelToken: cancelToken,
+          onSendProgress: (sent, total) {
+            if (isCancelled?.call() == true) {
+              cancelToken.cancel('Cancelled by user');
+              return;
+            }
+            if (total > 0) {
+              final frac = (sent / total).clamp(0.0, 1.0);
+              onProgress?.call(0.15 + frac * 0.45, 'Uploading audio (${(frac * 100).toStringAsFixed(0)}%)...');
+            }
+          },
+        );
+        return resp.data;
+      });
+
+      onProgress?.call(0.85, 'Parsing remote transcription segments...');
+
+      final cues = <SubtitleCue>[];
+      if (responseData is Map) {
+        final rawSegments = responseData['segments'] as List?;
+        if (rawSegments != null && rawSegments.isNotEmpty) {
+          int idx = 1;
+          for (final seg in rawSegments) {
+            if (seg is! Map) continue;
+            final text = (seg['text'] as String? ?? '').trim();
+            if (text.isEmpty) continue;
+
+            int startMs;
+            int endMs;
+            if (seg.containsKey('start_ms') && seg.containsKey('end_ms')) {
+              startMs = (seg['start_ms'] as num).toInt();
+              endMs = (seg['end_ms'] as num).toInt();
+            } else {
+              startMs = ((seg['start'] as num? ?? 0) * 1000).round();
+              endMs = ((seg['end'] as num? ?? 0) * 1000).round();
+            }
+            if (endMs <= startMs) endMs = startMs + 500;
+
+            cues.add(SubtitleCue(
+              projectId: projectId,
+              cueIndex: idx++,
+              startMs: startMs,
+              endMs: endMs,
+              text: text,
+            ));
+          }
+        } else if (responseData['text'] is String && (responseData['text'] as String).trim().isNotEmpty) {
+          cues.add(SubtitleCue(
+            projectId: projectId,
+            cueIndex: 1,
+            startMs: 0,
+            endMs: 5000,
+            text: (responseData['text'] as String).trim(),
+          ));
+        }
+      }
+
+      if (cues.isEmpty) {
+        throw Exception('Remote server returned no subtitle segments.');
+      }
+
+      onProgress?.call(1.0, 'Remote transcription completed (${cues.length} cues).');
+      return cues;
+    } finally {
+      dio.close();
+    }
+  }
+
+  Future<List<SubtitleCue>> translateRemote({
+    required AiServerConfig config,
+    required List<SubtitleCue> cues,
+    required String sourceLang,
+    required String targetLang,
+    SubtitleOutputMode outputMode = SubtitleOutputMode.translatedOnly,
+    void Function(double progress, String status)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    if (cues.isEmpty) return [];
+
+    final apiKey = await readApiKey(config.id);
+    final dio = _buildDio(config, apiKey);
+    const batchSize = 20;
+    final out = <SubtitleCue>[];
+
+    try {
+      for (int offset = 0; offset < cues.length; offset += batchSize) {
+        if (isCancelled?.call() == true) {
+          throw Exception('Translation cancelled by user.');
+        }
+
+        final end = (offset + batchSize).clamp(0, cues.length);
+        final slice = cues.sublist(offset, end);
+        final sourceTexts = slice.map((c) => c.originalText ?? c.text).toList();
+
+        List<String> translatedTexts;
+        if (config.apiFormat == ServerApiFormat.aiSubServer) {
+          translatedTexts = await _withRetry(config.retryCount, () async {
+            final resp = await dio.post('/api/v1/translate', data: {
+              'texts': sourceTexts,
+              'source_lang': sourceLang,
+              'target_lang': targetLang,
+              'model': config.translationModelId,
+            });
+            final list = (resp.data['translations'] as List? ?? []).map((e) => e.toString()).toList();
+            return list;
+          });
+        } else {
+          translatedTexts = await _translateViaOpenAiChat(
+            dio: dio,
+            model: config.translationModelId.isEmpty || config.translationModelId == 'default'
+                ? 'gpt-4o-mini'
+                : config.translationModelId,
+            texts: sourceTexts,
+            sourceLang: sourceLang,
+            targetLang: targetLang,
+            retries: config.retryCount,
+          );
+        }
+
+        for (int i = 0; i < slice.length; i++) {
+          final cue = slice[i];
+          final orig = sourceTexts[i];
+          final trans = i < translatedTexts.length && translatedTexts[i].trim().isNotEmpty
+              ? translatedTexts[i].trim()
+              : orig;
+          final display = outputMode == SubtitleOutputMode.bilingual ? '$orig\n$trans' : trans;
+          out.add(cue.copyWith(text: display, originalText: orig));
+        }
+
+        onProgress?.call(end / cues.length, 'Translated $end / ${cues.length} cues remotely...');
+      }
+
+      return out;
+    } finally {
+      dio.close();
+    }
+  }
+
+  Future<List<String>> _translateViaOpenAiChat({
+    required Dio dio,
+    required String model,
+    required List<String> texts,
+    required String sourceLang,
+    required String targetLang,
+    required int retries,
+  }) async {
+    final payload = jsonEncode(texts);
+    final respData = await _withRetry(retries, () async {
+      final resp = await dio.post('/v1/chat/completions', data: {
+        'model': model,
+        'temperature': 0.1,
+        'messages': [
+          {
+            'role': 'system',
+            'content':
+                'Translate the JSON array of subtitle strings from "$sourceLang" to "$targetLang". Preserve meaning and line breaks. Respond ONLY with a JSON array of the exact same length.',
+          },
+          {
+            'role': 'user',
+            'content': payload,
+          },
+        ],
+      });
+      return resp.data;
+    });
+
+    final content = respData['choices']?[0]?['message']?['content']?.toString() ?? '';
+    final startIdx = content.indexOf('[');
+    final endIdx = content.lastIndexOf(']');
+    if (startIdx != -1 && endIdx > startIdx) {
+      final parsed = jsonDecode(content.substring(startIdx, endIdx + 1));
+      if (parsed is List) {
+        return parsed.map((e) => e.toString()).toList();
+      }
+    }
+    return texts;
+  }
+}

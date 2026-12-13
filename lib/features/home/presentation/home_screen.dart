@@ -123,6 +123,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             onSelected: (val) {
               if (val == 'new_project') context.push('/new-project');
+              if (val == 'cloud_server') context.push('/cloud-server');
+              if (val == 'history') context.push('/history');
               if (val == 'diagnostics') context.push('/diagnostics');
               if (val == 'settings') context.push('/settings');
               if (val == 'about') context.push('/about');
@@ -134,7 +136,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   children: [
                     Icon(Icons.add_rounded, size: 20),
                     SizedBox(width: 10),
-                    Text('New Project'),
+                    Text('New Transcription'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'cloud_server',
+                child: Row(
+                  children: [
+                    Icon(Icons.cloud_sync_outlined, size: 20),
+                    SizedBox(width: 10),
+                    Text('Cloud & Remote Servers'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'history',
+                child: Row(
+                  children: [
+                    Icon(Icons.history_rounded, size: 20),
+                    SizedBox(width: 10),
+                    Text('History & Benchmarks'),
                   ],
                 ),
               ),
@@ -144,7 +166,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   children: [
                     Icon(Icons.monitor_heart_outlined, size: 20),
                     SizedBox(width: 10),
-                    Text('Diagnostics'),
+                    Text('Hardware Monitor'),
                   ],
                 ),
               ),

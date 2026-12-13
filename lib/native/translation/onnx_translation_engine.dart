@@ -1,7 +1,12 @@
+import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:math';
+import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:onnxruntime/onnxruntime.dart';
+// ignore: implementation_imports
+import 'package:onnxruntime/src/bindings/onnxruntime_bindings_generated.dart' as ort_bg;
+import '../bindings/native_engine_ffi.dart';
 import 'unigram_tokenizer.dart';
 
 class TranslationException implements Exception {
@@ -35,12 +40,27 @@ class OnnxTranslationEngine {
   factory OnnxTranslationEngine() => _instance;
   OnnxTranslationEngine._internal();
 
+  static const Map<String, String> _nllbLangCodes = {
+    'en': 'eng_Latn',
+    'ta': 'tam_Taml',
+    'hi': 'hin_Deva',
+    'ja': 'jpn_Jpan',
+    'ko': 'kor_Hang',
+    'zh': 'zho_Hans',
+    'fr': 'fra_Latn',
+    'es': 'spa_Latn',
+    'de': 'deu_Latn',
+  };
+
   bool _ortInitialized = false;
   String? _loadedPackPath;
   OrtSession? _encoderSession;
   OrtSession? _decoderSession;
   UnigramTokenizer? _tokenizer;
   OrtSessionOptions? _sessionOptions;
+  String _activeExecutionProvider = 'CPUExecutionProvider';
+
+  String get activeExecutionProvider => _activeExecutionProvider;
 
   void _ensureOrt() {
     if (!_ortInitialized) {
@@ -53,7 +73,7 @@ class OnnxTranslationEngine {
     }
   }
 
-  Future<void> loadPack(String packDir) async {
+  Future<void> loadPack(String packDir, {int intraOpThreads = 2}) async {
     if (_loadedPackPath == packDir && _encoderSession != null && _decoderSession != null && _tokenizer != null) {
       return;
     }
@@ -74,11 +94,34 @@ class OnnxTranslationEngine {
 
     _sessionOptions = OrtSessionOptions()
       ..setInterOpNumThreads(1)
-      ..setIntraOpNumThreads(2)
+      ..setIntraOpNumThreads(intraOpThreads.clamp(1, 4))
       ..setSessionGraphOptimizationLevel(GraphOptimizationLevel.ortEnableAll);
 
-    _encoderSession = OrtSession.fromFile(encoderFile, _sessionOptions!);
-    _decoderSession = OrtSession.fromFile(decoderFile, _sessionOptions!);
+    // Probe XNNPACK safely on ARM/x86; fall back cleanly to default CPU provider
+    _activeExecutionProvider = 'CPUExecutionProvider';
+    try {
+      if (_sessionOptions!.appendXnnpackProvider()) {
+        _activeExecutionProvider = 'XnnpackExecutionProvider';
+      }
+    } catch (_) {
+      _activeExecutionProvider = 'CPUExecutionProvider';
+    }
+
+    try {
+      _encoderSession = OrtSession.fromFile(encoderFile, _sessionOptions!);
+      _decoderSession = OrtSession.fromFile(decoderFile, _sessionOptions!);
+    } catch (_) {
+      // Fallback to pure CPU options if XNNPACK fails on quantized ops
+      _sessionOptions?.release();
+      _sessionOptions = OrtSessionOptions()
+        ..setInterOpNumThreads(1)
+        ..setIntraOpNumThreads(intraOpThreads.clamp(1, 4))
+        ..setSessionGraphOptimizationLevel(GraphOptimizationLevel.ortEnableAll);
+      _activeExecutionProvider = 'CPUExecutionProvider';
+      _encoderSession = OrtSession.fromFile(encoderFile, _sessionOptions!);
+      _decoderSession = OrtSession.fromFile(decoderFile, _sessionOptions!);
+    }
+
     _tokenizer = await UnigramTokenizer.fromFile(tokenizerFile.path);
     _loadedPackPath = packDir;
   }
@@ -104,6 +147,7 @@ class OnnxTranslationEngine {
     required String targetLang,
     String? packLocalPath,
     int? cueIndex,
+    int threads = 2,
   }) async {
     final clean = text.trim();
     if (clean.isEmpty) return clean;
@@ -114,14 +158,14 @@ class OnnxTranslationEngine {
 
     if (packLocalPath == null || !Directory(packLocalPath).existsSync()) {
       throw TranslationException(
-        message: 'Neural language pack is not installed locally. Please download it from Language Packs.',
+        message: 'Neural language pack is not installed locally. Download it from Language Packs.',
         sourceLang: src,
         targetLang: tgt,
         cueIndex: cueIndex,
       );
     }
 
-    await loadPack(packLocalPath);
+    await loadPack(packLocalPath, intraOpThreads: threads);
 
     if (_encoderSession == null || _decoderSession == null || _tokenizer == null) {
       throw TranslationException(
@@ -132,27 +176,28 @@ class OnnxTranslationEngine {
       );
     }
 
-    // 1. Script-aware mixed-language segmentation
+    final isNllb = packLocalPath.toLowerCase().contains('nllb');
     final segments = _segmentMixedDialogue(clean, src, tgt);
     if (segments.length == 1 && segments[0].isSourceScript) {
-      return await _runSeq2Seq(
+      return _runSeq2Seq(
         text: clean,
         sourceLang: src,
         targetLang: tgt,
+        isNllb: isNllb,
         cueIndex: cueIndex,
       );
     }
 
-    // 2. Process segments
     final List<String> translatedParts = [];
     for (final seg in segments) {
       if (seg.isSourceScript) {
         final segText = seg.text.trim();
         if (segText.isEmpty) continue;
-        final trans = await _runSeq2Seq(
+        final trans = _runSeq2Seq(
           text: segText,
           sourceLang: src,
           targetLang: tgt,
+          isNllb: isNllb,
           cueIndex: cueIndex,
         );
         translatedParts.add(trans);
@@ -177,7 +222,6 @@ class OnnxTranslationEngine {
   List<_DialogueSegment> _segmentMixedDialogue(String text, String sourceLang, String targetLang) {
     RegExp? sourcePattern;
     if (sourceLang == 'ja') {
-      // Hiragana, Katakana, Kanji, Japanese punctuation
       sourcePattern = RegExp(r'([\u3040-\u309f\u30a0-\u30ff\u4e00-\u9faf\u3000-\u303f]+)');
     } else if (sourceLang == 'ko') {
       sourcePattern = RegExp(r'([\uac00-\ud7af\u1100-\u11ff]+)');
@@ -185,26 +229,22 @@ class OnnxTranslationEngine {
       sourcePattern = RegExp(r'([\u4e00-\u9fff]+)');
     } else if (sourceLang == 'hi') {
       sourcePattern = RegExp(r'([\u0900-\u097f]+)');
+    } else if (sourceLang == 'ta') {
+      sourcePattern = RegExp(r'([\u0b80-\u0bff]+)');
     }
 
     if (sourcePattern == null) {
       return [_DialogueSegment(text, true)];
     }
-
-    // If text contains NO characters of source script, it is already target/neutral
     if (!sourcePattern.hasMatch(text)) {
       return [_DialogueSegment(text, false)];
     }
-
-    // If text contains NO latin/target characters, it is purely source
     if (targetLang == 'en' && !RegExp(r'[a-zA-Z]').hasMatch(text)) {
       return [_DialogueSegment(text, true)];
     }
 
     final matches = sourcePattern.allMatches(text).toList();
-    if (matches.isEmpty) {
-      return [_DialogueSegment(text, true)];
-    }
+    if (matches.isEmpty) return [_DialogueSegment(text, true)];
 
     final segments = <_DialogueSegment>[];
     int lastEnd = 0;
@@ -246,20 +286,149 @@ class OnnxTranslationEngine {
       }
       buffer.write(part);
     }
-    return buffer.toString()
+    return buffer
+        .toString()
         .replaceAll(RegExp(r'\s+([,.:;?!])'), r'$1')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
   }
 
-  Future<String> _runSeq2Seq({
+  /// Zero-copy argmax over the last timestep of the ONNX decoder logits tensor.
+  int _fastArgmaxLogits(OrtValueTensor tensor, int padId, int unkId) {
+    try {
+      final api = OrtEnv.instance.ortApiPtr.ref;
+      final infoPtrPtr = calloc<ffi.Pointer<ort_bg.OrtTensorTypeAndShapeInfo>>();
+      final dimsCountPtr = calloc<ffi.Size>();
+      final dataPtrPtr = calloc<ffi.Pointer<ffi.Float>>();
+
+      try {
+        final s1 = api.GetTensorTypeAndShape.asFunction<
+            ort_bg.OrtStatusPtr Function(
+              ffi.Pointer<ort_bg.OrtValue>,
+              ffi.Pointer<ffi.Pointer<ort_bg.OrtTensorTypeAndShapeInfo>>,
+            )>()(
+          tensor.ptr,
+          infoPtrPtr,
+        );
+        if (s1 != ffi.nullptr) {
+          api.ReleaseStatus.asFunction<void Function(ort_bg.OrtStatusPtr)>()(s1);
+          return _fallbackArgmax(tensor, padId, unkId);
+        }
+
+        final infoPtr = infoPtrPtr.value;
+        final sDimCnt = api.GetDimensionsCount.asFunction<
+            ort_bg.OrtStatusPtr Function(
+              ffi.Pointer<ort_bg.OrtTensorTypeAndShapeInfo>,
+              ffi.Pointer<ffi.Size>,
+            )>()(
+          infoPtr,
+          dimsCountPtr,
+        );
+        if (sDimCnt != ffi.nullptr) {
+          api.ReleaseStatus.asFunction<void Function(ort_bg.OrtStatusPtr)>()(sDimCnt);
+          api.ReleaseTensorTypeAndShapeInfo.asFunction<void Function(ffi.Pointer<ort_bg.OrtTensorTypeAndShapeInfo>)>()(infoPtr);
+          return _fallbackArgmax(tensor, padId, unkId);
+        }
+
+        final dimsCount = dimsCountPtr.value;
+        final dimsPtr = calloc<ffi.Int64>(dimsCount);
+        final sDims = api.GetDimensions.asFunction<
+            ort_bg.OrtStatusPtr Function(
+              ffi.Pointer<ort_bg.OrtTensorTypeAndShapeInfo>,
+              ffi.Pointer<ffi.Int64>,
+              int,
+            )>()(
+          infoPtr,
+          dimsPtr,
+          dimsCount,
+        );
+        api.ReleaseTensorTypeAndShapeInfo.asFunction<void Function(ffi.Pointer<ort_bg.OrtTensorTypeAndShapeInfo>)>()(infoPtr);
+        if (sDims != ffi.nullptr) {
+          api.ReleaseStatus.asFunction<void Function(ort_bg.OrtStatusPtr)>()(sDims);
+          calloc.free(dimsPtr);
+          return _fallbackArgmax(tensor, padId, unkId);
+        }
+
+        final seqLen = dimsCount >= 2 ? dimsPtr[dimsCount - 2] : 1;
+        final vocabSize = dimsCount >= 1 ? dimsPtr[dimsCount - 1] : 0;
+        calloc.free(dimsPtr);
+
+        if (seqLen <= 0 || vocabSize <= 0) {
+          return _fallbackArgmax(tensor, padId, unkId);
+        }
+
+        final s2 = api.GetTensorMutableData.asFunction<
+            ort_bg.OrtStatusPtr Function(
+              ffi.Pointer<ort_bg.OrtValue>,
+              ffi.Pointer<ffi.Pointer<ffi.Void>>,
+            )>()(
+          tensor.ptr,
+          dataPtrPtr.cast(),
+        );
+        if (s2 != ffi.nullptr) {
+          api.ReleaseStatus.asFunction<void Function(ort_bg.OrtStatusPtr)>()(s2);
+          return _fallbackArgmax(tensor, padId, unkId);
+        }
+
+        return NativeEngineFfi().argmaxLastLogits(
+          dataPtrPtr.value,
+          seqLen,
+          vocabSize,
+          padId,
+          unkId,
+        );
+      } finally {
+        calloc.free(infoPtrPtr);
+        calloc.free(dimsCountPtr);
+        calloc.free(dataPtrPtr);
+      }
+    } catch (_) {
+      return _fallbackArgmax(tensor, padId, unkId);
+    }
+  }
+
+  int _fallbackArgmax(OrtValueTensor tensor, int padId, int unkId) {
+    final logitsVal = tensor.value;
+    int bestId = _tokenizer!.eosTokenId;
+    if (logitsVal is List && logitsVal.isNotEmpty) {
+      final batch0 = logitsVal[0];
+      if (batch0 is List && batch0.isNotEmpty) {
+        final lastStep = batch0.last;
+        if (lastStep is List) {
+          double maxLogit = -double.infinity;
+          for (int v = 0; v < lastStep.length; v++) {
+            if (v == padId || v == unkId) continue;
+            final logit = (lastStep[v] as num).toDouble();
+            if (logit > maxLogit) {
+              maxLogit = logit;
+              bestId = v;
+            }
+          }
+        }
+      }
+    }
+    return bestId;
+  }
+
+  String _runSeq2Seq({
     required String text,
     required String sourceLang,
     required String targetLang,
+    required bool isNllb,
     int? cueIndex,
-  }) async {
+  }) {
     final tokenizer = _tokenizer!;
-    final inputTokens = tokenizer.encode(text);
+    List<int> inputTokens = tokenizer.encode(text);
+
+    // NLLB-200 expects source language code token prepended if present in vocab
+    if (isNllb) {
+      final srcCode = _nllbLangCodes[sourceLang];
+      final srcId = srcCode != null ? tokenizer.vocab[srcCode] : null;
+      if (srcId != null && (inputTokens.isEmpty || inputTokens.first != srcId)) {
+        inputTokens = [srcId, ...inputTokens];
+      }
+    }
+
     if (inputTokens.isEmpty) {
       throw TranslationException(
         message: 'Tokenizer failed to produce valid input tokens for text: "$text"',
@@ -280,13 +449,10 @@ class OnnxTranslationEngine {
       encInput = OrtValueTensor.createTensorWithDataList(inputTokens, encShape);
       encMask = OrtValueTensor.createTensorWithDataList(List.filled(seqLen, 1), encShape);
 
-      // 1. Run Marian / Seq2Seq Encoder
-      final encInputs = <String, OrtValue>{
+      encOutputs = _encoderSession!.run(runOptions, {
         'input_ids': encInput,
         'attention_mask': encMask,
-      };
-
-      encOutputs = _encoderSession!.run(runOptions, encInputs);
+      });
       if (encOutputs.isEmpty || encOutputs[0] == null) {
         throw TranslationException(
           message: 'Encoder produced no output tensor.',
@@ -297,10 +463,17 @@ class OnnxTranslationEngine {
       }
       final encoderHiddenStates = encOutputs[0]!;
 
-      // 2. Autoregressive greedy decoding loop
-      final startToken = tokenizer.padTokenId;
-      final generatedIds = <int>[startToken];
-      final maxLen = min(seqLen * 3 + 20, 128);
+      final generatedIds = <int>[tokenizer.padTokenId];
+      if (isNllb) {
+        final tgtCode = _nllbLangCodes[targetLang] ?? 'eng_Latn';
+        final tgtId = tokenizer.vocab[tgtCode];
+        if (tgtId != null) {
+          generatedIds.add(tgtId);
+        }
+      }
+
+      final maxLen = min(seqLen * 3 + 24, 140);
+      final decoderUsesCacheFlag = _decoderSession!.inputNames.contains('use_cache_branch');
 
       for (int step = 0; step < maxLen; step++) {
         final decInput = OrtValueTensor.createTensorWithDataList(generatedIds, [1, generatedIds.length]);
@@ -310,66 +483,47 @@ class OnnxTranslationEngine {
           'encoder_attention_mask': encMask,
         };
 
+        OrtValueTensor? cacheFlagTensor;
+        if (decoderUsesCacheFlag) {
+          cacheFlagTensor = OrtValueTensor.createTensorWithDataList([false], [1]);
+          decInputs['use_cache_branch'] = cacheFlagTensor;
+        }
+
         final decOutputs = _decoderSession!.run(runOptions, decInputs);
         decInput.release();
+        cacheFlagTensor?.release();
 
-        if (decOutputs.isEmpty || decOutputs[0] == null) {
+        if (decOutputs.isEmpty || decOutputs[0] == null) break;
+
+        final logitsTensor = decOutputs[0]! as OrtValueTensor;
+        final bestId = _fastArgmaxLogits(logitsTensor, tokenizer.padTokenId, tokenizer.unkTokenId);
+        for (final o in decOutputs) {
+          o?.release();
+        }
+
+        if (bestId < 0 || bestId == tokenizer.eosTokenId) {
           break;
         }
-
-        final logitsVal = decOutputs[0]!.value;
-        decOutputs[0]!.release();
-
-        // Extract last token logits: shape [1, step + 1, vocab_size]
-        int bestId = tokenizer.eosTokenId;
-        if (logitsVal is List && logitsVal.isNotEmpty) {
-          final batch0 = logitsVal[0];
-          if (batch0 is List && batch0.isNotEmpty) {
-            final lastStep = batch0.last;
-            if (lastStep is List) {
-              double maxLogit = -double.infinity;
-              for (int v = 0; v < lastStep.length; v++) {
-                // Strictly suppress pad and unk tokens so they can never be generated
-                if (v == tokenizer.padTokenId || v == tokenizer.unkTokenId) {
-                  continue;
-                }
-                final logit = (lastStep[v] as num).toDouble();
-                if (logit > maxLogit) {
-                  maxLogit = logit;
-                  bestId = v;
-                }
-              }
-            }
-          }
-        }
-
-        // Only EOS stops generation
-        if (bestId == tokenizer.eosTokenId) {
-          break;
-        }
-
         generatedIds.add(bestId);
       }
 
-      // Decode generated token IDs skipping start token
-      final resultTokens = generatedIds.skip(1).toList();
+      final skipPrefix = isNllb && generatedIds.length > 2 ? 2 : 1;
+      final resultTokens = generatedIds.skip(skipPrefix).toList();
       String translated = tokenizer.decode(resultTokens);
 
       if (translated.isEmpty) {
         throw TranslationException(
-          message: 'Neural model produced empty translation for dialogue: "$text" (Generated tokens: ${resultTokens.length})',
+          message: 'Neural model produced empty translation for dialogue: "$text"',
           sourceLang: sourceLang,
           targetLang: targetLang,
           cueIndex: cueIndex,
         );
       }
 
-      // If translation has a trailing question mark not present in the source, clean it
       if (translated.endsWith('?') && !text.endsWith('?') && !text.endsWith('？')) {
         translated = translated.substring(0, translated.length - 1).trim();
       }
 
-      // Detect obvious source passthrough when translating between different language scripts
       if (sourceLang == 'ja' && targetLang == 'en') {
         final hasJapanese = RegExp(r'[\u3040-\u30ff\u4e00-\u9fff]').hasMatch(translated);
         final hasLatin = RegExp(r'[a-zA-Z]').hasMatch(translated);
@@ -385,9 +539,7 @@ class OnnxTranslationEngine {
 
       return translated;
     } catch (e) {
-      if (e is TranslationException) {
-        rethrow;
-      }
+      if (e is TranslationException) rethrow;
       throw TranslationException(
         message: 'ONNX inference error on "$text": $e',
         sourceLang: sourceLang,

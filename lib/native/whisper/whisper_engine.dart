@@ -1,24 +1,80 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:whisper_flutter_new/whisper_flutter_new.dart';
 import '../../domain/entities/subtitle_cue.dart';
+import '../../domain/services/chunk_merger.dart';
+import '../bindings/native_engine_ffi.dart';
 import '../media/wav_utils.dart';
+
+class WhisperTranscriptionMetrics {
+  final List<SubtitleCue> cues;
+  final int loadTimeMs;
+  final int processTimeMs;
+  final int audioDurationMs;
+  final double rtf;
+  final String? detectedLanguage;
+
+  const WhisperTranscriptionMetrics({
+    required this.cues,
+    required this.loadTimeMs,
+    required this.processTimeMs,
+    required this.audioDurationMs,
+    required this.rtf,
+    this.detectedLanguage,
+  });
+}
+
+class _IsolateTranscodeArgs {
+  final SendPort sendPort;
+  final String audioPath;
+  final String modelPath;
+  final String projectId;
+  final String language;
+  final int threadCount;
+  final int targetChunkMs;
+  final int startChunkIndex;
+  final int availableRamBytes;
+  final bool enableVad;
+  final bool normalizeAudio;
+  final List<Map<String, dynamic>> existingCues;
+
+  const _IsolateTranscodeArgs({
+    required this.sendPort,
+    required this.audioPath,
+    required this.modelPath,
+    required this.projectId,
+    required this.language,
+    required this.threadCount,
+    required this.targetChunkMs,
+    required this.startChunkIndex,
+    required this.availableRamBytes,
+    required this.enableVad,
+    required this.normalizeAudio,
+    required this.existingCues,
+  });
+}
 
 class WhisperEngine {
   static final WhisperEngine _instance = WhisperEngine._internal();
   factory WhisperEngine() => _instance;
   WhisperEngine._internal();
 
-  /// Transcribes 16kHz mono audio file using genuine on-device Whisper.cpp native inference.
-  Future<List<SubtitleCue>> transcribe({
+  /// Runs genuine on-device C++ whisper.cpp inference inside a dedicated worker Isolate.
+  /// Keeps the Flutter UI at 60 FPS, caches the loaded model across all chunks,
+  /// streams audio windows in C++, applies VAD + 1.5s overlap deduplication,
+  /// and supports immediate atomic cancellation or clean pause.
+  Future<WhisperTranscriptionMetrics> transcribe({
     required String audioPath,
     required String modelPath,
     required String projectId,
     String language = 'auto',
     int threadCount = 4,
+    int targetChunkMs = 30000,
     int startChunkIndex = 0,
+    int availableRamBytes = 0,
+    bool enableVad = true,
+    bool normalizeAudio = true,
     List<SubtitleCue>? existingCues,
     Future<void> Function(List<SubtitleCue> newlyGenerated, List<SubtitleCue> allAccumulated)? onCuesGenerated,
     required void Function(double progress, String step) onProgress,
@@ -29,237 +85,311 @@ class WhisperEngine {
       int? totalChunks,
       Duration? elapsed,
       Duration? estimatedRemaining,
-      Duration? estimatedTotal,
       Duration? audioDuration,
+      double? rtf,
     })? onDetailedProgress,
     bool Function()? isCancelled,
+    bool Function()? isPaused,
   }) async {
     final audioFile = File(audioPath);
     if (!await audioFile.exists()) {
       throw Exception('Audio file not found: $audioPath');
     }
-
     if (modelPath.isEmpty || !await File(modelPath).exists()) {
       throw Exception(
-        'Speech model file not found at: $modelPath. Please download a model from Model Library before transcribing.',
+        'Speech model file not found at: $modelPath. Download a model from AI Models first.',
       );
     }
 
-    onProgress(0.1, 'Configuring Whisper.cpp native model...');
+    final receivePort = ReceivePort();
+    Isolate? worker;
+    bool cancelledSignalled = false;
 
-    // Determine model type from file path
-    final fileName = File(modelPath).uri.pathSegments.last.toLowerCase();
-    WhisperModel whisperModel = WhisperModel.base;
-    if (fileName.contains('tiny')) {
-      whisperModel = WhisperModel.tiny;
-    } else if (fileName.contains('base')) {
-      whisperModel = WhisperModel.base;
-    } else if (fileName.contains('small')) {
-      whisperModel = WhisperModel.small;
-    } else if (fileName.contains('medium')) {
-      whisperModel = WhisperModel.medium;
-    } else if (fileName.contains('large-v1')) {
-      whisperModel = WhisperModel.largeV1;
-    } else if (fileName.contains('large')) {
-      whisperModel = WhisperModel.largeV2;
-    }
+    final cancelPoll = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      if (!cancelledSignalled && (isCancelled?.call() == true || isPaused?.call() == true)) {
+        cancelledSignalled = true;
+        NativeEngineFfi().requestCancel();
+      }
+    });
 
-    final modelDir = File(modelPath).parent.path;
-    final totalAudioMs = WavUtils.getDurationMs(audioFile);
-    final totalAudioDuration = Duration(milliseconds: totalAudioMs);
-    final totalChunks = WavUtils.calculateChunkCount(totalAudioMs);
-
-    if (totalChunks <= 0) {
-      return [];
-    }
-
-    onProgress(0.2, 'Initializing native Whisper.cpp inference runtime...');
-
-    final whisper = Whisper(
-      model: whisperModel,
-      modelDir: modelDir,
-    );
-
-    // On-demand chunk temporary directory
-    final tempDir = await getTemporaryDirectory();
-    final chunkDir = Directory('${tempDir.path}/whisper_chunks_${DateTime.now().millisecondsSinceEpoch}');
-    if (!await chunkDir.exists()) {
-      await chunkDir.create(recursive: true);
-    }
-
-    final stopwatch = Stopwatch()..start();
-    final List<SubtitleCue> allCues = List<SubtitleCue>.from(existingCues ?? []);
-    int cueIndex = allCues.length + 1;
-    final safeThreads = threadCount.clamp(1, 4);
+    final completer = Completer<WhisperTranscriptionMetrics>();
 
     try {
-      for (int i = startChunkIndex; i < totalChunks; i++) {
-        if (isCancelled?.call() == true) {
-          throw Exception('Transcription cancelled by user.');
-        }
+      worker = await Isolate.spawn<_IsolateTranscodeArgs>(
+        _whisperWorkerEntry,
+        _IsolateTranscodeArgs(
+          sendPort: receivePort.sendPort,
+          audioPath: audioPath,
+          modelPath: modelPath,
+          projectId: projectId,
+          language: language,
+          threadCount: threadCount,
+          targetChunkMs: targetChunkMs,
+          startChunkIndex: startChunkIndex,
+          availableRamBytes: availableRamBytes,
+          enableVad: enableVad,
+          normalizeAudio: normalizeAudio,
+          existingCues: (existingCues ?? []).map((c) => c.toMap()).toList(),
+        ),
+      );
 
-        final (chunkStartMs, chunkEndMs) = WavUtils.getChunkRange(i, totalAudioMs);
-        final completedChunks = i - startChunkIndex;
-        final remainingChunks = totalChunks - i;
+      receivePort.listen((msg) async {
+        if (msg is! Map<String, dynamic>) return;
+        final type = msg['type'] as String?;
 
-        Duration? estimatedRemaining;
-        Duration? estimatedTotal;
-        if (completedChunks > 0) {
-          final avgMsPerChunk = stopwatch.elapsedMilliseconds / completedChunks;
-          estimatedRemaining = Duration(milliseconds: (avgMsPerChunk * remainingChunks).round());
-          estimatedTotal = Duration(milliseconds: stopwatch.elapsedMilliseconds + estimatedRemaining.inMilliseconds);
-        }
+        if (type == 'progress') {
+          final progress = (msg['progress'] as num).toDouble();
+          final step = msg['step'] as String;
+          final currentChunk = msg['currentChunk'] as int?;
+          final totalChunks = msg['totalChunks'] as int?;
+          final elapsedMs = msg['elapsedMs'] as int?;
+          final etaMs = msg['etaMs'] as int?;
+          final audioDurMs = msg['audioDurationMs'] as int?;
+          final rtf = (msg['rtf'] as num?)?.toDouble();
 
-        final chunkProgress = (i / totalChunks).clamp(0.0, 1.0);
-        final startSec = (chunkStartMs / 1000).floor();
-        final endSec = (chunkEndMs / 1000).ceil();
-        final timeLabel = '${(startSec ~/ 60).toString().padLeft(2, '0')}:${(startSec % 60).toString().padLeft(2, '0')} - ${(endSec ~/ 60).toString().padLeft(2, '0')}:${(endSec % 60).toString().padLeft(2, '0')}';
-        final statusMsg = totalChunks > 1
-            ? 'Transcribing audio segment ${i + 1} of $totalChunks ($timeLabel)...'
-            : 'Running speech recognition inference...';
-
-        onProgress(0.35 + (chunkProgress * 0.50), statusMsg);
-        onDetailedProgress?.call(
-          progress: chunkProgress,
-          step: statusMsg,
-          currentChunk: i + 1,
-          totalChunks: totalChunks,
-          elapsed: stopwatch.elapsed,
-          estimatedRemaining: estimatedRemaining,
-          estimatedTotal: estimatedTotal,
-          audioDuration: totalAudioDuration,
-        );
-
-        // Slice ONLY the current chunk on demand to minimize disk usage
-        String chunkAudioPath;
-        File? chunkFileToClean;
-        if (totalChunks == 1) {
-          chunkAudioPath = audioFile.path;
-        } else {
-          final chunkPath = '${chunkDir.path}/chunk_${i + 1}.wav';
-          chunkFileToClean = await WavUtils.sliceWav(
-            sourceWav: audioFile,
-            startMs: chunkStartMs,
-            endMs: chunkEndMs,
-            outputPath: chunkPath,
-          );
-          chunkAudioPath = chunkFileToClean.path;
-        }
-
-        // Keep elapsed timer live while native inference runs
-        Timer? liveTimer;
-        liveTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-          if (isCancelled?.call() == true) {
-            liveTimer?.cancel();
-            return;
-          }
+          onProgress(progress, step);
           onDetailedProgress?.call(
-            progress: chunkProgress,
-            step: statusMsg,
-            currentChunk: i + 1,
+            progress: progress,
+            step: step,
+            currentChunk: currentChunk,
             totalChunks: totalChunks,
-            elapsed: stopwatch.elapsed,
-            estimatedRemaining: estimatedRemaining,
-            estimatedTotal: estimatedTotal,
-            audioDuration: totalAudioDuration,
+            elapsed: elapsedMs != null ? Duration(milliseconds: elapsedMs) : null,
+            estimatedRemaining: etaMs != null ? Duration(milliseconds: etaMs) : null,
+            audioDuration: audioDurMs != null ? Duration(milliseconds: audioDurMs) : null,
+            rtf: rtf,
           );
+        } else if (type == 'chunk_cues') {
+          final newMaps = (msg['newCues'] as List).cast<Map<String, dynamic>>();
+          final allMaps = (msg['allCues'] as List).cast<Map<String, dynamic>>();
+          final newCues = newMaps.map(SubtitleCue.fromMap).toList();
+          final allCues = allMaps.map(SubtitleCue.fromMap).toList();
+          await onCuesGenerated?.call(newCues, allCues);
+        } else if (type == 'done') {
+          final allMaps = (msg['cues'] as List).cast<Map<String, dynamic>>();
+          final metrics = WhisperTranscriptionMetrics(
+            cues: allMaps.map(SubtitleCue.fromMap).toList(),
+            loadTimeMs: msg['loadTimeMs'] as int? ?? 0,
+            processTimeMs: msg['processTimeMs'] as int? ?? 0,
+            audioDurationMs: msg['audioDurationMs'] as int? ?? 0,
+            rtf: (msg['rtf'] as num?)?.toDouble() ?? 0.0,
+            detectedLanguage: msg['detectedLanguage'] as String?,
+          );
+          if (!completer.isCompleted) completer.complete(metrics);
+        } else if (type == 'error') {
+          final err = msg['error'] as String? ?? 'Unknown native transcription error';
+          if (!completer.isCompleted) completer.completeError(Exception(err));
+        }
+      });
+
+      return await completer.future;
+    } finally {
+      cancelPoll.cancel();
+      receivePort.close();
+      worker?.kill(priority: Isolate.immediate);
+    }
+  }
+
+  void unloadCachedModel() {
+    NativeEngineFfi().unloadModel();
+  }
+
+  static void _whisperWorkerEntry(_IsolateTranscodeArgs args) {
+    final ffi = NativeEngineFfi();
+
+    try {
+      if (!ffi.isAvailable) {
+        args.sendPort.send({
+          'type': 'error',
+          'error': 'Native C++ engine (libai_sub_engine.so) is unavailable on this platform.',
+        });
+        return;
+      }
+
+      ffi.resetCancel();
+
+      args.sendPort.send({
+        'type': 'progress',
+        'progress': 0.05,
+        'step': 'Inspecting audio stream & planning VAD chunks...',
+      });
+
+      final audioInfo = ffi.inspectWav(args.audioPath);
+      final totalAudioMs = audioInfo?.durationMs ?? WavUtils.getDurationMs(File(args.audioPath));
+      if (totalAudioMs <= 0) {
+        args.sendPort.send({
+          'type': 'error',
+          'error': 'Audio track has zero duration or invalid WAV header.',
+        });
+        return;
+      }
+
+      // Plan chunks using C++ streaming energy/ZCR VAD
+      final chunks = ffi.planVadChunks(
+        args.audioPath,
+        targetChunkMs: args.targetChunkMs,
+        overlapMs: 1500,
+        silenceRmsThreshold: args.enableVad ? 0.0022 : 0.0,
+      );
+
+      if (chunks == null || chunks.isEmpty) {
+        args.sendPort.send({
+          'type': 'error',
+          'error': 'Failed to segment audio track into processing windows.',
+        });
+        return;
+      }
+
+      args.sendPort.send({
+        'type': 'progress',
+        'progress': 0.12,
+        'step': 'Loading Whisper model into native memory...',
+        'totalChunks': chunks.length,
+        'audioDurationMs': totalAudioMs,
+      });
+
+      final loadResult = ffi.loadModel(args.modelPath, availableRamBytes: args.availableRamBytes);
+      if (loadResult.status == 2) {
+        args.sendPort.send({
+          'type': 'error',
+          'error': 'Insufficient available RAM to safely load this Whisper model. Select a smaller quantized model (e.g. Tiny Q5_1 or Base Q5_1).',
+        });
+        return;
+      }
+      if (loadResult.status != 0) {
+        args.sendPort.send({
+          'type': 'error',
+          'error': 'Native Whisper model initialization failed (code ${loadResult.status}).',
+        });
+        return;
+      }
+
+      final jobStopwatch = Stopwatch()..start();
+      List<SubtitleCue> allCues = args.existingCues.map(SubtitleCue.fromMap).toList();
+      String? detectedLanguage;
+      double emaChunkMs = 0.0;
+      int totalAudioProcessedMs = 0;
+
+      for (int i = args.startChunkIndex; i < chunks.length; i++) {
+        final chunk = chunks[i];
+        final completedCount = i - args.startChunkIndex;
+        final remaining = chunks.length - i;
+        final etaMs = (completedCount > 0 && emaChunkMs > 0) ? (emaChunkMs * remaining).round() : null;
+        final rtfSoFar = totalAudioProcessedMs > 0
+            ? jobStopwatch.elapsedMilliseconds / totalAudioProcessedMs
+            : null;
+
+        final startLabel = WavUtils.formatDuration(Duration(milliseconds: chunk.startMs));
+        final endLabel = WavUtils.formatDuration(Duration(milliseconds: chunk.endMs));
+
+        args.sendPort.send({
+          'type': 'progress',
+          'progress': (i / chunks.length).clamp(0.0, 1.0),
+          'step': chunk.hasSpeech
+              ? 'Transcribing chunk ${i + 1} of ${chunks.length} ($startLabel - $endLabel)...'
+              : 'Skipping silent segment ${i + 1} of ${chunks.length} ($startLabel - $endLabel)...',
+          'currentChunk': i + 1,
+          'totalChunks': chunks.length,
+          'elapsedMs': jobStopwatch.elapsedMilliseconds,
+          'etaMs': etaMs,
+          'audioDurationMs': totalAudioMs,
+          'rtf': rtfSoFar,
         });
 
-        WhisperTranscribeResponse response;
-        try {
-          response = await whisper.transcribe(
-            transcribeRequest: TranscribeRequest(
-              audio: chunkAudioPath,
-              language: language.toLowerCase(),
-              threads: safeThreads,
-              isTranslate: false,
-            ),
-          );
-        } finally {
-          liveTimer.cancel();
-          // Immediately delete the chunk file from disk to prevent storage leaks
-          if (chunkFileToClean != null) {
-            try {
-              if (await chunkFileToClean.exists()) {
-                await chunkFileToClean.delete();
-              }
-            } catch (_) {}
-          }
+        if (args.enableVad && !chunk.hasSpeech) {
+          continue;
         }
 
-        final recognizedText = response.text.trim();
-        final segments = response.segments;
-        final List<SubtitleCue> chunkCues = [];
+        final chunkWatch = Stopwatch()..start();
+        final res = ffi.transcribeWindow(
+          wavPath: args.audioPath,
+          modelPath: args.modelPath,
+          startMs: chunk.startMs,
+          endMs: chunk.endMs,
+          language: args.language,
+          threads: args.threadCount,
+          translateToEn: false,
+          normalizeAudio: args.normalizeAudio,
+        );
+        chunkWatch.stop();
 
-        if (segments != null && segments.isNotEmpty) {
-          for (final seg in segments) {
-            final text = seg.text.trim();
-            if (text.isNotEmpty && text != '[BLANK_AUDIO]' && !text.contains('WEBVTT')) {
-              final startMs = (seg.fromTs.inMilliseconds + chunkStartMs).clamp(0, totalAudioMs);
-              final endMs = (seg.toTs.inMilliseconds + chunkStartMs).clamp(startMs + 400, totalAudioMs);
-              chunkCues.add(SubtitleCue(
-                projectId: projectId,
-                cueIndex: cueIndex++,
-                startMs: startMs,
-                endMs: endMs,
-                text: text,
-              ));
-            }
-          }
-        } else if (recognizedText.isNotEmpty && recognizedText != '[BLANK_AUDIO]') {
-          chunkCues.add(SubtitleCue(
-            projectId: projectId,
-            cueIndex: cueIndex++,
-            startMs: chunkStartMs,
-            endMs: chunkEndMs,
-            text: recognizedText,
+        final status = res['status'] as int? ?? 4;
+        if (status == 3) {
+          args.sendPort.send({'type': 'error', 'error': 'Transcription cancelled by user.'});
+          return;
+        }
+        if (status != 0) {
+          args.sendPort.send({
+            'type': 'error',
+            'error': res['error'] as String? ?? 'Whisper native inference failed (status $status)',
+          });
+          return;
+        }
+
+        final lang = res['detected_language'] as String?;
+        if (lang != null && lang.isNotEmpty) {
+          detectedLanguage ??= lang;
+        }
+
+        final chunkElapsedMs = chunkWatch.elapsedMilliseconds;
+        emaChunkMs = emaChunkMs <= 0 ? chunkElapsedMs.toDouble() : (0.35 * chunkElapsedMs + 0.65 * emaChunkMs);
+        totalAudioProcessedMs += (chunk.endMs - chunk.startMs);
+
+        final rawSegments = (res['segments'] as List? ?? []).cast<Map<String, dynamic>>();
+        final incomingCues = <SubtitleCue>[];
+        for (final seg in rawSegments) {
+          final text = (seg['text'] as String? ?? '').trim();
+          if (text.isEmpty) continue;
+          final sMs = (seg['start_ms'] as num).toInt().clamp(0, totalAudioMs);
+          final eMs = (seg['end_ms'] as num).toInt().clamp(sMs + 250, totalAudioMs);
+          incomingCues.add(SubtitleCue(
+            projectId: args.projectId,
+            cueIndex: 0,
+            startMs: sMs,
+            endMs: eMs,
+            text: text,
           ));
         }
 
-        if (chunkCues.isNotEmpty) {
-          allCues.addAll(chunkCues);
-          // Persist cues incrementally and notify listeners
-          await onCuesGenerated?.call(chunkCues, allCues);
+        if (incomingCues.isNotEmpty) {
+          final prevLen = allCues.length;
+          allCues = ChunkMerger.mergeSegments(
+            accumulated: allCues,
+            incoming: incomingCues,
+            projectId: args.projectId,
+          );
+          final newlyAdded = allCues.length > prevLen ? allCues.sublist(prevLen) : <SubtitleCue>[];
+          args.sendPort.send({
+            'type': 'chunk_cues',
+            'newCues': newlyAdded.map((c) => c.toMap()).toList(),
+            'allCues': allCues.map((c) => c.toMap()).toList(),
+          });
         }
       }
 
-      stopwatch.stop();
-
+      jobStopwatch.stop();
       if (allCues.isEmpty) {
-        throw Exception('No speech detected in the selected audio.');
+        args.sendPort.send({
+          'type': 'error',
+          'error': 'No speech detected in the selected audio.',
+        });
+        return;
       }
 
-      onProgress(1.0, 'Speech transcription completed successfully (${allCues.length} cues).');
-      onDetailedProgress?.call(
-        progress: 1.0,
-        step: 'Transcription complete',
-        currentChunk: totalChunks,
-        totalChunks: totalChunks,
-        elapsed: stopwatch.elapsed,
-        estimatedRemaining: Duration.zero,
-        estimatedTotal: stopwatch.elapsed,
-        audioDuration: totalAudioDuration,
-      );
-
-      return allCues;
+      final rtf = totalAudioMs > 0 ? jobStopwatch.elapsedMilliseconds / totalAudioMs : 0.0;
+      args.sendPort.send({
+        'type': 'done',
+        'cues': allCues.map((c) => c.toMap()).toList(),
+        'loadTimeMs': loadResult.loadMs,
+        'processTimeMs': jobStopwatch.elapsedMilliseconds,
+        'audioDurationMs': totalAudioMs,
+        'rtf': rtf,
+        'detectedLanguage': detectedLanguage,
+      });
     } catch (e) {
-      stopwatch.stop();
       if (kDebugMode) {
-        debugPrint('Whisper.cpp native FFI error: $e');
+        debugPrint('Whisper worker exception: $e');
       }
-
-      if (e.toString().contains('No speech detected') || e.toString().contains('cancelled')) {
-        rethrow;
-      }
-
-      throw Exception('Whisper native speech recognition failed: $e');
-    } finally {
-      // Clean up temporary audio chunks
-      try {
-        if (await chunkDir.exists()) {
-          await chunkDir.delete(recursive: true);
-        }
-      } catch (_) {}
+      args.sendPort.send({'type': 'error', 'error': e.toString()});
     }
   }
 }

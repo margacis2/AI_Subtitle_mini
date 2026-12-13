@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'performance_profile.dart';
 
 enum CensorMaskType {
   none,
@@ -30,17 +31,31 @@ class UserSettings {
   final bool exportToPublicDownloads;
   final String? customExportDirectoryUri;
   final String? customExportDirectoryName;
+  final PerformanceProfile performanceProfile;
+  final ExecutionMode defaultExecutionMode;
+  final SubtitleOutputMode defaultOutputMode;
+  final bool enableVad;
+  final bool normalizeAudio;
+  final bool sequentialBatchOnly;
+  final String? customModelDirectory;
 
   const UserSettings({
     this.themeMode = ThemeMode.dark,
     this.defaultExportFormat = 'srt',
     this.censorMaskType = CensorMaskType.none,
     this.censorPlaceholder = '[censored]',
-    this.selectedModelId = 'base',
+    this.selectedModelId = 'base-q5_1',
     this.threadCount = 4,
     this.exportToPublicDownloads = true,
     this.customExportDirectoryUri,
     this.customExportDirectoryName,
+    this.performanceProfile = PerformanceProfile.auto,
+    this.defaultExecutionMode = ExecutionMode.local,
+    this.defaultOutputMode = SubtitleOutputMode.translatedOnly,
+    this.enableVad = true,
+    this.normalizeAudio = true,
+    this.sequentialBatchOnly = true,
+    this.customModelDirectory,
   });
 
   UserSettings copyWith({
@@ -54,6 +69,14 @@ class UserSettings {
     String? customExportDirectoryUri,
     String? customExportDirectoryName,
     bool clearCustomDirectory = false,
+    PerformanceProfile? performanceProfile,
+    ExecutionMode? defaultExecutionMode,
+    SubtitleOutputMode? defaultOutputMode,
+    bool? enableVad,
+    bool? normalizeAudio,
+    bool? sequentialBatchOnly,
+    String? customModelDirectory,
+    bool clearCustomModelDir = false,
   }) {
     return UserSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -65,6 +88,13 @@ class UserSettings {
       exportToPublicDownloads: exportToPublicDownloads ?? this.exportToPublicDownloads,
       customExportDirectoryUri: clearCustomDirectory ? null : (customExportDirectoryUri ?? this.customExportDirectoryUri),
       customExportDirectoryName: clearCustomDirectory ? null : (customExportDirectoryName ?? this.customExportDirectoryName),
+      performanceProfile: performanceProfile ?? this.performanceProfile,
+      defaultExecutionMode: defaultExecutionMode ?? this.defaultExecutionMode,
+      defaultOutputMode: defaultOutputMode ?? this.defaultOutputMode,
+      enableVad: enableVad ?? this.enableVad,
+      normalizeAudio: normalizeAudio ?? this.normalizeAudio,
+      sequentialBatchOnly: sequentialBatchOnly ?? this.sequentialBatchOnly,
+      customModelDirectory: clearCustomModelDir ? null : (customModelDirectory ?? this.customModelDirectory),
     );
   }
 
@@ -79,6 +109,13 @@ class UserSettings {
       'exportToPublicDownloads': exportToPublicDownloads ? 1 : 0,
       'customExportDirectoryUri': customExportDirectoryUri,
       'customExportDirectoryName': customExportDirectoryName,
+      'performanceProfile': performanceProfile.name,
+      'defaultExecutionMode': defaultExecutionMode.name,
+      'defaultOutputMode': defaultOutputMode.name,
+      'enableVad': enableVad ? 1 : 0,
+      'normalizeAudio': normalizeAudio ? 1 : 0,
+      'sequentialBatchOnly': sequentialBatchOnly ? 1 : 0,
+      'customModelDirectory': customModelDirectory,
     };
   }
 
@@ -101,11 +138,18 @@ class UserSettings {
       defaultExportFormat: map['defaultExportFormat'] ?? 'srt',
       censorMaskType: parseMask(map['censorMaskType']),
       censorPlaceholder: map['censorPlaceholder'] ?? '[censored]',
-      selectedModelId: map['selectedModelId'] ?? 'base',
+      selectedModelId: map['selectedModelId'] ?? 'base-q5_1',
       threadCount: map['threadCount'] ?? 4,
       exportToPublicDownloads: map['exportToPublicDownloads'] == 1 || map['exportToPublicDownloads'] == true,
       customExportDirectoryUri: map['customExportDirectoryUri'] as String?,
       customExportDirectoryName: map['customExportDirectoryName'] as String?,
+      performanceProfile: PerformanceProfile.fromName(map['performanceProfile'] as String?),
+      defaultExecutionMode: ExecutionMode.fromName(map['defaultExecutionMode'] as String?),
+      defaultOutputMode: SubtitleOutputMode.fromName(map['defaultOutputMode'] as String?),
+      enableVad: map['enableVad'] == null ? true : (map['enableVad'] == 1 || map['enableVad'] == true),
+      normalizeAudio: map['normalizeAudio'] == null ? true : (map['normalizeAudio'] == 1 || map['normalizeAudio'] == true),
+      sequentialBatchOnly: map['sequentialBatchOnly'] == null ? true : (map['sequentialBatchOnly'] == 1 || map['sequentialBatchOnly'] == true),
+      customModelDirectory: map['customModelDirectory'] as String?,
     );
   }
 }

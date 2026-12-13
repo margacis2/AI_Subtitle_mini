@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/platform/device_info_service.dart';
+import '../../../data/database/app_database.dart';
+import '../../../native/storage/android_storage_service.dart';
 import '../../providers.dart';
 
 class DiagnosticsScreen extends ConsumerWidget {
@@ -8,15 +11,19 @@ class DiagnosticsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final diagAsync = ref.watch(diagnosticsProvider);
+    final logsAsync = ref.watch(errorLogsProvider);
     final theme = Theme.of(context);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Device & System Diagnostics'),
+        title: const Text('Hardware & Resource Monitor'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
-            onPressed: () => ref.invalidate(diagnosticsProvider),
+            onPressed: () {
+              ref.invalidate(diagnosticsProvider);
+              ref.invalidate(errorLogsProvider);
+            },
           ),
         ],
       ),
@@ -27,8 +34,7 @@ class DiagnosticsScreen extends ConsumerWidget {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              // HARDWARE & CHIPSET
-              _buildSectionHeader(theme, 'CPU & HARDWARE ACCELERATION', Icons.memory_rounded),
+              _buildSectionHeader(theme, 'CPU & HARDWARE CAPABILITIES', Icons.memory_rounded),
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
@@ -36,12 +42,25 @@ class DiagnosticsScreen extends ConsumerWidget {
                     children: [
                       _row('Device Model', '${diag.manufacturer} ${diag.deviceModel}'),
                       _row('Operating System', diag.osVersion),
-                      _row('CPU Architecture', diag.cpuArchitecture),
-                      _row('CPU Cores', '${diag.cpuCoreCount} Cores active'),
+                      _row('CPU / ABI', diag.cpuArchitecture),
+                      _row('CPU Cores', '${diag.cpuCoreCount} logical cores'),
                       _row(
-                        'ARM NEON Acceleration',
-                        diag.hasNeonAcceleration ? 'Enabled (Optimized SIMD)' : 'Standard Vector fallback',
+                        'ARM NEON SIMD',
+                        diag.hasNeonAcceleration ? 'Verified Active' : 'Not Available',
                         highlight: diag.hasNeonAcceleration,
+                      ),
+                      _row(
+                        'ARMv8.2 FP16',
+                        diag.hasFp16Acceleration ? 'Compiled & Supported' : 'Standard F32/INT8',
+                        highlight: diag.hasFp16Acceleration,
+                      ),
+                      _row(
+                        'Android NNAPI',
+                        diag.nnapiAvailable ? 'API Available (ONNX probed)' : 'Unavailable (< API 27)',
+                      ),
+                      _row(
+                        'Vulkan Hardware',
+                        diag.vulkanHardwareLevel >= 0 ? 'Level ${diag.vulkanHardwareLevel} (CPU Whisper active)' : 'Not Reported',
                       ),
                     ],
                   ),
@@ -49,39 +68,129 @@ class DiagnosticsScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 16),
 
-              // MEMORY & BATTERY
-              _buildSectionHeader(theme, 'BATTERY & THERMAL ADVISORY', Icons.battery_charging_full_rounded),
+              _buildSectionHeader(theme, 'MEMORY, BATTERY & THERMAL', Icons.thermostat_rounded),
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     children: [
-                      _row('Battery Level', '${diag.batteryLevel}%'),
+                      _row('Device RAM', diag.formattedRam, isWarning: diag.lowMemory),
+                      _row('Battery Level', diag.batteryLevel >= 0 ? '${diag.batteryLevel}%' : 'Unavailable'),
                       _row('Charging State', diag.batteryState.name.toUpperCase()),
-                      _row('Thermal Status', diag.thermalStatus, isWarning: diag.batteryLevel < 20),
-                      _row('Memory Status', diag.ramTelemetry),
+                      if (diag.batteryTempC != null)
+                        _row('Battery Temp', '${diag.batteryTempC!.toStringAsFixed(1)} °C'),
+                      _row(
+                        'Thermal Status',
+                        diag.thermalStatusLabel,
+                        isWarning: diag.thermalStatusCode >= 3,
+                      ),
                     ],
                   ),
                 ),
               ),
               const SizedBox(height: 16),
 
-              // NATIVE ENGINES
-              _buildSectionHeader(theme, 'ON-DEVICE INFERENCE ENGINES', Icons.speed_rounded),
+              _buildSectionHeader(theme, 'STORAGE USAGE', Icons.storage_rounded),
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     children: [
-                      _row('Speech Engine', 'whisper.cpp (C++ Native FFI)'),
-                      _row('Quantization', 'GGML 4-bit / 8-bit / 16-bit Quantized'),
-                      _row('Translation Engine', 'ONNX Runtime Mobile (M2M-100 / Marian)'),
-                      _row('Media Transcoder', 'FFmpeg Kit (pcm_s16le 16kHz mono)'),
-                      _row('Database Engine', 'SQLite 3 (WAL mode enabled)'),
-                      _row('Network Status', 'Local Processing Guarantee (No uploads)'),
+                      _row('Internal Storage', diag.formattedStorage),
+                      _row('Whisper Models', DeviceDiagnostics.formatBytes(diag.whisperModelsBytes)),
+                      _row('Translation Packs', DeviceDiagnostics.formatBytes(diag.translationPacksBytes)),
+                      _row('Temp Audio Cache', DeviceDiagnostics.formatBytes(diag.cacheBytes)),
+                      _row('Total App Data', DeviceDiagnostics.formatBytes(diag.appDataBytes)),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.cleaning_services_rounded, size: 16),
+                          label: const Text('Clear Temp Cache'),
+                          onPressed: () async {
+                            final freed = await AndroidStorageService.clearTempCache();
+                            ref.invalidate(diagnosticsProvider);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Cleared ${DeviceDiagnostics.formatBytes(freed)} of temp audio cache.')),
+                              );
+                            }
+                          },
+                        ),
+                      ),
                     ],
                   ),
                 ),
+              ),
+              const SizedBox(height: 16),
+
+              _buildSectionHeader(theme, 'HYBRID NATIVE RUNTIME STATUS', Icons.speed_rounded),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    children: [
+                      _row(
+                        'C++ Native Engine',
+                        diag.cppEngineLoaded ? 'Loaded (libai_sub_engine.so)' : 'Host Fallback',
+                        highlight: diag.cppEngineLoaded,
+                      ),
+                      _row(
+                        'Rust Orchestrator',
+                        diag.rustOrchestratorLoaded ? 'Loaded (libai_sub_rust.so)' : 'Host Fallback',
+                        highlight: diag.rustOrchestratorLoaded,
+                      ),
+                      _row('Inference Backend', diag.nativeBackendSummary),
+                      _row('Translation Runtime', 'ONNX Runtime Mobile (Zero-Copy Argmax)'),
+                      _row('Media Pipeline', 'FFmpegKit + Native Streaming WAV/VAD'),
+                      _row('Database Engine', 'SQLite 3 (WAL mode, Schema v4)'),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _buildSectionHeader(theme, 'RECENT ERROR LOGS', Icons.bug_report_outlined),
+                  TextButton(
+                    onPressed: () async {
+                      await AppDatabase().clearErrorLogs();
+                      ref.invalidate(errorLogsProvider);
+                    },
+                    child: const Text('Clear'),
+                  ),
+                ],
+              ),
+              logsAsync.when(
+                loading: () => const SizedBox.shrink(),
+                error: (_, __) => const SizedBox.shrink(),
+                data: (logs) {
+                  if (logs.isEmpty) {
+                    return const Card(
+                      child: Padding(
+                        padding: EdgeInsets.all(14),
+                        child: Text('No recorded runtime errors.'),
+                      ),
+                    );
+                  }
+                  return Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        children: logs.take(15).map((l) {
+                          return ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text('${l['source']}: ${l['message']}', maxLines: 2, overflow: TextOverflow.ellipsis),
+                            subtitle: Text(l['created_at']?.toString() ?? '', style: const TextStyle(fontSize: 11)),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  );
+                },
               ),
             ],
           );

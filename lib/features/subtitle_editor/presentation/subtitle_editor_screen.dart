@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 
 import '../../../core/utilities/timestamp_utils.dart';
 import '../../../data/database/app_database.dart';
+import '../../../domain/entities/performance_profile.dart';
 import '../../../domain/entities/processing_job.dart';
 import '../../../domain/entities/project.dart';
 import '../../../domain/entities/subtitle_cue.dart';
@@ -41,7 +42,8 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
 
   VideoPlayerController? _videoController;
   SubtitleStyle _style = const SubtitleStyle();
-  int _currentVideoMs = 0;
+  final ValueNotifier<int> _playheadMs = ValueNotifier<int>(0);
+  double _playbackSpeed = 1.0;
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _cueScrollController = ScrollController();
@@ -49,6 +51,7 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
   bool _autoScrollEnabled = true;
   bool _isFullscreen = false;
   int? _lastActiveCueIndex;
+  int? _highlightedCueIndex;
 
   StreamSubscription<ProjectCuesEvent>? _cuesSub;
   StreamSubscription<ProcessingJob>? _jobSub;
@@ -147,20 +150,23 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
   void _onVideoTick() {
     if (_videoController != null && mounted) {
       final pos = _videoController!.value.position.inMilliseconds;
-      if ((pos - _currentVideoMs).abs() > 80) {
-        setState(() {
-          _currentVideoMs = pos;
-        });
-        _syncScrollWithVideo();
+      if ((pos - _playheadMs.value).abs() > 80) {
+        _playheadMs.value = pos;
+        final active = _activeCueAt(pos);
+        final activeIdx = active?.cueIndex;
+        if (activeIdx != _highlightedCueIndex) {
+          _highlightedCueIndex = activeIdx;
+        }
+        _syncScrollWithVideo(pos);
       }
     }
   }
 
-  void _syncScrollWithVideo() {
+  void _syncScrollWithVideo(int posMs) {
     if (!_autoScrollEnabled || !_cueScrollController.hasClients) return;
 
     final filtered = _filteredCues;
-    final activeIndex = filtered.indexWhere((c) => _currentVideoMs >= c.startMs && _currentVideoMs <= c.endMs);
+    final activeIndex = filtered.indexWhere((c) => posMs >= c.startMs && posMs <= c.endMs);
     if (activeIndex != -1 && activeIndex != _lastActiveCueIndex) {
       _lastActiveCueIndex = activeIndex;
       // Estimate item height for smooth centering: ~88px
@@ -181,9 +187,9 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
     return _cues.where((c) => c.text.toLowerCase().contains(_searchQuery.toLowerCase())).toList();
   }
 
-  SubtitleCue? get _activeCue {
+  SubtitleCue? _activeCueAt(int posMs) {
     for (final c in _cues) {
-      if (_currentVideoMs >= c.startMs && _currentVideoMs <= c.endMs) {
+      if (posMs >= c.startMs && posMs <= c.endMs) {
         return c;
       }
     }
@@ -499,7 +505,11 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
     );
   }
 
-  Future<void> _exportSubtitles(String format) async {
+  Future<void> _exportSubtitles(
+    String format, {
+    SubtitleOutputMode? outputMode,
+    String? customFileName,
+  }) async {
     try {
       final settings = ref.read(settingsProvider);
       final result = await SubtitleExportService.exportToFile(
@@ -507,6 +517,8 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
         cues: _cues,
         format: format,
         style: _style,
+        outputMode: outputMode ?? settings.defaultOutputMode,
+        customFileName: customFileName,
         saveToPublicDownloads: settings.exportToPublicDownloads,
         customTreeUri: settings.customExportDirectoryUri,
       );
@@ -514,7 +526,7 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Exported ${result.cueCount} cues (${result.format}) to:\n${result.pathOrUri}'),
+            content: Text('Exported ${result.cueCount} cues (${result.format}, ${result.byteLength} B) to:\n${result.pathOrUri}'),
             duration: const Duration(seconds: 5),
             action: SnackBarAction(label: 'OK', onPressed: () {}),
           ),
@@ -529,12 +541,138 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
     }
   }
 
+  void _openExportDialog() {
+    final settings = ref.read(settingsProvider);
+    String fmt = settings.defaultExportFormat;
+    SubtitleOutputMode outMode = settings.defaultOutputMode;
+    final nameCtrl = TextEditingController(text: _project?.name ?? 'subtitles');
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Export Subtitles'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Filename (without extension)'),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: fmt,
+                  decoration: const InputDecoration(labelText: 'Format'),
+                  items: const [
+                    DropdownMenuItem(value: 'srt', child: Text('SubRip (.srt)')),
+                    DropdownMenuItem(value: 'vtt', child: Text('WebVTT (.vtt)')),
+                    DropdownMenuItem(value: 'ass', child: Text('Advanced SSA (.ass)')),
+                    DropdownMenuItem(value: 'txt', child: Text('Plain Transcript (.txt)')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setDlg(() => fmt = v);
+                  },
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<SubtitleOutputMode>(
+                  initialValue: outMode,
+                  decoration: const InputDecoration(labelText: 'Language Content'),
+                  items: SubtitleOutputMode.values
+                      .map((m) => DropdownMenuItem(value: m, child: Text(m.displayName)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setDlg(() => outMode = v);
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton.icon(
+              icon: const Icon(Icons.download_rounded, size: 18),
+              label: const Text('Export'),
+              onPressed: () {
+                Navigator.pop(ctx);
+                _exportSubtitles(fmt, outputMode: outMode, customFileName: nameCtrl.text.trim());
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openSearchReplaceDialog() {
+    final findCtrl = TextEditingController(text: _searchQuery);
+    final replaceCtrl = TextEditingController();
+    bool caseSensitive = false;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Search & Replace'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: findCtrl,
+                decoration: const InputDecoration(labelText: 'Find text'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: replaceCtrl,
+                decoration: const InputDecoration(labelText: 'Replace with'),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Case sensitive'),
+                value: caseSensitive,
+                onChanged: (v) => setDlg(() => caseSensitive = v ?? false),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () {
+                final query = findCtrl.text;
+                if (query.isEmpty) return;
+                final pattern = RegExp(RegExp.escape(query), caseSensitive: caseSensitive);
+                int replacedCount = 0;
+                _recordHistory();
+                setState(() {
+                  _cues = _cues.map((c) {
+                    if (pattern.hasMatch(c.text)) {
+                      replacedCount++;
+                      return c.copyWith(text: c.text.replaceAll(pattern, replaceCtrl.text));
+                    }
+                    return c;
+                  }).toList();
+                });
+                _saveCues();
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Updated $replacedCount subtitle cue(s).')),
+                );
+              },
+              child: const Text('Replace All'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _cuesSub?.cancel();
     _jobSub?.cancel();
     _videoController?.removeListener(_onVideoTick);
     _videoController?.dispose();
+    _playheadMs.dispose();
     _searchController.dispose();
     _cueScrollController.dispose();
     super.dispose();
@@ -704,29 +842,39 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
                   tooltip: 'Redo',
                   onPressed: _redoStack.isNotEmpty ? _redo : null,
                 ),
-                IconButton(
-                  icon: const Icon(Icons.translate_rounded),
-                  tooltip: 'Translate All Cues',
-                  onPressed: _openTranslateSheet,
-                ),
-                IconButton(
-                  icon: const Icon(Icons.style_outlined),
-                  tooltip: 'Subtitle Styling',
-                  onPressed: _openStyleSheet,
-                ),
-                IconButton(
-                  icon: const Icon(Icons.more_time_rounded),
-                  tooltip: 'Shift Timings',
-                  onPressed: _shiftTimesDialog,
+                PopupMenuButton<String>(
+                  icon: const Icon(Icons.tune_rounded),
+                  tooltip: 'Subtitle Tools',
+                  onSelected: (val) {
+                    if (val == 'translate') _openTranslateSheet();
+                    if (val == 'search_replace') _openSearchReplaceDialog();
+                    if (val == 'style') _openStyleSheet();
+                    if (val == 'shift') _shiftTimesDialog();
+                  },
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(value: 'translate', child: Text('Translate All Cues')),
+                    PopupMenuItem(value: 'search_replace', child: Text('Search & Replace')),
+                    PopupMenuItem(value: 'style', child: Text('Subtitle Styling')),
+                    PopupMenuItem(value: 'shift', child: Text('Shift Timings (+/- ms)')),
+                  ],
                 ),
                 PopupMenuButton<String>(
                   icon: const Icon(Icons.download_rounded),
                   tooltip: 'Export Subtitles',
-                  onSelected: _exportSubtitles,
+                  onSelected: (val) {
+                    if (val == 'custom') {
+                      _openExportDialog();
+                    } else {
+                      _exportSubtitles(val);
+                    }
+                  },
                   itemBuilder: (context) => const [
+                    PopupMenuItem(value: 'custom', child: Text('Export Options (Dual / Filename)...')),
+                    PopupMenuDivider(),
                     PopupMenuItem(value: 'srt', child: Text('Export SubRip (.srt)')),
                     PopupMenuItem(value: 'vtt', child: Text('Export WebVTT (.vtt)')),
                     PopupMenuItem(value: 'ass', child: Text('Export Advanced SSA (.ass)')),
+                    PopupMenuItem(value: 'txt', child: Text('Export Transcript (.txt)')),
                   ],
                 ),
               ],
@@ -828,36 +976,42 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
         children: [
           VideoPlayer(_videoController!),
 
-          // Live Subtitle Overlay
-          if (_activeCue != null)
-            Align(
-              alignment: _style.alignment.alignment,
-              child: Container(
-                margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 48),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: _style.backgroundColor,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  _activeCue!.text,
-                  textAlign: _style.alignment.textAlign,
-                  style: TextStyle(
-                    fontFamily: _style.fontFamily,
-                    fontSize: isLandscape ? (_style.fontSize * 1.1) : _style.fontSize,
-                    fontWeight: _style.isBold ? FontWeight.bold : FontWeight.normal,
-                    fontStyle: _style.isItalic ? FontStyle.italic : FontStyle.normal,
-                    color: _style.textColor,
-                    shadows: [
-                      Shadow(
-                        color: _style.outlineColor,
-                        blurRadius: _style.outlineWidth * 2,
-                      ),
-                    ],
+          // Live Subtitle Overlay (scoped rebuild via ValueListenableBuilder)
+          ValueListenableBuilder<int>(
+            valueListenable: _playheadMs,
+            builder: (context, posMs, _) {
+              final activeCue = _activeCueAt(posMs);
+              if (activeCue == null) return const SizedBox.shrink();
+              return Align(
+                alignment: _style.alignment.alignment,
+                child: Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _style.backgroundColor,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    activeCue.text,
+                    textAlign: _style.alignment.textAlign,
+                    style: TextStyle(
+                      fontFamily: _style.fontFamily,
+                      fontSize: isLandscape ? (_style.fontSize * 1.1) : _style.fontSize,
+                      fontWeight: _style.isBold ? FontWeight.bold : FontWeight.normal,
+                      fontStyle: _style.isItalic ? FontStyle.italic : FontStyle.normal,
+                      color: _style.textColor,
+                      shadows: [
+                        Shadow(
+                          color: _style.outlineColor,
+                          blurRadius: _style.outlineWidth * 2,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
+          ),
 
           // Video Playback Controls Bar
           Positioned(
@@ -873,63 +1027,88 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
                 ),
               ),
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              child: Row(
-                children: [
-                  IconButton(
-                    iconSize: 22,
-                    visualDensity: VisualDensity.compact,
-                    icon: Icon(
-                      _videoController!.value.isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill,
-                      color: Colors.white,
-                    ),
-                    onPressed: () {
-                      setState(() {
-                        if (_videoController!.value.isPlaying) {
-                          _videoController!.pause();
-                        } else {
-                          _videoController!.play();
-                        }
-                      });
-                    },
-                  ),
-                  Expanded(
-                    child: SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        trackHeight: 3,
-                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
-                      ),
-                      child: Slider(
-                        value: _currentVideoMs.toDouble().clamp(
-                              0.0,
-                              _videoController!.value.duration.inMilliseconds.toDouble(),
-                            ),
-                        min: 0.0,
-                        max: _videoController!.value.duration.inMilliseconds.toDouble(),
-                        onChanged: (val) {
-                          _videoController!.seekTo(Duration(milliseconds: val.toInt()));
+              child: ValueListenableBuilder<int>(
+                valueListenable: _playheadMs,
+                builder: (context, posMs, _) {
+                  final totalMs = _videoController!.value.duration.inMilliseconds.toDouble();
+                  return Row(
+                    children: [
+                      IconButton(
+                        iconSize: 22,
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          _videoController!.value.isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill,
+                          color: Colors.white,
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            if (_videoController!.value.isPlaying) {
+                              _videoController!.pause();
+                            } else {
+                              _videoController!.play();
+                            }
+                          });
                         },
                       ),
-                    ),
-                  ),
-                  Text(
-                    '${TimestampUtils.formatDuration(_currentVideoMs)} / ${TimestampUtils.formatDuration(_videoController!.value.duration.inMilliseconds)}',
-                    style: const TextStyle(color: Colors.white, fontSize: 11, fontFamily: 'monospace'),
-                  ),
-                  const SizedBox(width: 4),
-                  IconButton(
-                    iconSize: 20,
-                    visualDensity: VisualDensity.compact,
-                    icon: Icon(
-                      _isFullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
-                      color: Colors.white,
-                    ),
-                    tooltip: _isFullscreen ? 'Exit Fullscreen' : 'Fullscreen',
-                    onPressed: () {
-                      setState(() => _isFullscreen = !_isFullscreen);
-                    },
-                  ),
-                ],
+                      Expanded(
+                        child: SliderTheme(
+                          data: SliderTheme.of(context).copyWith(
+                            trackHeight: 3,
+                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                          ),
+                          child: Slider(
+                            value: posMs.toDouble().clamp(0.0, totalMs > 0 ? totalMs : 1.0),
+                            min: 0.0,
+                            max: totalMs > 0 ? totalMs : 1.0,
+                            onChanged: (val) {
+                              _videoController!.seekTo(Duration(milliseconds: val.toInt()));
+                              _playheadMs.value = val.toInt();
+                            },
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '${TimestampUtils.formatDuration(posMs)} / ${TimestampUtils.formatDuration(totalMs.toInt())}',
+                        style: const TextStyle(color: Colors.white, fontSize: 11, fontFamily: 'monospace'),
+                      ),
+                      PopupMenuButton<double>(
+                        tooltip: 'Playback Speed',
+                        onSelected: (speed) {
+                          setState(() => _playbackSpeed = speed);
+                          _videoController!.setPlaybackSpeed(speed);
+                        },
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 0.5, child: Text('0.5x')),
+                          PopupMenuItem(value: 0.75, child: Text('0.75x')),
+                          PopupMenuItem(value: 1.0, child: Text('1.0x (Normal)')),
+                          PopupMenuItem(value: 1.25, child: Text('1.25x')),
+                          PopupMenuItem(value: 1.5, child: Text('1.5x')),
+                          PopupMenuItem(value: 2.0, child: Text('2.0x')),
+                        ],
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                          child: Text(
+                            '${_playbackSpeed}x',
+                            style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        iconSize: 20,
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          _isFullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
+                          color: Colors.white,
+                        ),
+                        tooltip: _isFullscreen ? 'Exit Fullscreen' : 'Fullscreen',
+                        onPressed: () {
+                          setState(() => _isFullscreen = !_isFullscreen);
+                        },
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ),
@@ -1042,7 +1221,7 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
                     borderRadius: BorderRadius.circular(12),
                     onTap: () {
                       setState(() => _autoScrollEnabled = !_autoScrollEnabled);
-                      if (_autoScrollEnabled) _syncScrollWithVideo();
+                      if (_autoScrollEnabled) _syncScrollWithVideo(_playheadMs.value);
                     },
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -1109,8 +1288,14 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
                     separatorBuilder: (context, index) => const SizedBox(height: 6),
                     itemBuilder: (context, index) {
                       final cue = filteredCues[index];
-                      final isCurrent = _currentVideoMs >= cue.startMs && _currentVideoMs <= cue.endMs;
-                      return _buildCueTile(theme, cue, index, isCurrent);
+                      return ValueListenableBuilder<int>(
+                        key: ValueKey('${cue.cueIndex}_${cue.startMs}'),
+                        valueListenable: _playheadMs,
+                        builder: (context, posMs, _) {
+                          final isCurrent = posMs >= cue.startMs && posMs <= cue.endMs;
+                          return _buildCueTile(theme, cue, index, isCurrent);
+                        },
+                      );
                     },
                   ),
                 ),

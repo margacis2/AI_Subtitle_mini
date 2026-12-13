@@ -14,6 +14,14 @@ rootProject.layout.buildDirectory.value(newBuildDir)
 subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
+
+    afterEvaluate {
+        extensions.findByType(com.android.build.gradle.LibraryExtension::class.java)?.let { androidExt ->
+            if ((androidExt.compileSdk ?: 0) < 35) {
+                androidExt.compileSdk = 35
+            }
+        }
+    }
 }
 subprojects {
     project.evaluationDependsOn(":app")

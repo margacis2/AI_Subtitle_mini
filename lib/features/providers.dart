@@ -5,8 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/platform/device_info_service.dart';
 import '../data/database/app_database.dart';
+import '../domain/entities/benchmark_record.dart';
+import '../domain/entities/performance_profile.dart';
 import '../domain/entities/processing_job.dart';
 import '../domain/entities/project.dart';
+import '../domain/entities/server_config.dart';
 import '../domain/entities/subtitle_cue.dart';
 import '../domain/entities/translation_pack_info.dart';
 import '../domain/entities/user_settings.dart';
@@ -43,25 +46,14 @@ class UserSettingsNotifier extends Notifier<UserSettings> {
     } catch (_) {}
   }
 
-  void setThemeMode(ThemeMode mode) {
-    updateSettings(state.copyWith(themeMode: mode));
-  }
-
-  void setCensorMaskType(CensorMaskType type) {
-    updateSettings(state.copyWith(censorMaskType: type));
-  }
-
-  void setExportFormat(String format) {
-    updateSettings(state.copyWith(defaultExportFormat: format));
-  }
-
-  void setModelId(String id) {
-    updateSettings(state.copyWith(selectedModelId: id));
-  }
-
-  void setThreadCount(int count) {
-    updateSettings(state.copyWith(threadCount: count));
-  }
+  void setThemeMode(ThemeMode mode) => updateSettings(state.copyWith(themeMode: mode));
+  void setCensorMaskType(CensorMaskType type) => updateSettings(state.copyWith(censorMaskType: type));
+  void setExportFormat(String format) => updateSettings(state.copyWith(defaultExportFormat: format));
+  void setModelId(String id) => updateSettings(state.copyWith(selectedModelId: id));
+  void setThreadCount(int count) => updateSettings(state.copyWith(threadCount: count));
+  void setPerformanceProfile(PerformanceProfile profile) => updateSettings(state.copyWith(performanceProfile: profile));
+  void setExecutionMode(ExecutionMode mode) => updateSettings(state.copyWith(defaultExecutionMode: mode));
+  void setOutputMode(SubtitleOutputMode mode) => updateSettings(state.copyWith(defaultOutputMode: mode));
 }
 
 final settingsProvider = NotifierProvider<UserSettingsNotifier, UserSettings>(
@@ -120,6 +112,7 @@ class JobsNotifier extends AsyncNotifier<List<ProcessingJob>> {
       }
       if (job.stage == JobStage.completed) {
         ref.read(projectsProvider.notifier).loadProjects();
+        ref.invalidate(benchmarksProvider);
       }
     });
 
@@ -135,10 +128,38 @@ class JobsNotifier extends AsyncNotifier<List<ProcessingJob>> {
     state = await AsyncValue.guard(() => _db.getAllJobs());
   }
 
-  Future<void> addJob(ProcessingJob job) async {
+  Future<void> addJob(ProcessingJob job, {bool startImmediately = true}) async {
     await _db.saveJob(job);
     await loadJobs();
-    JobScheduler().triggerQueueProcessing();
+    if (startImmediately) {
+      JobScheduler().triggerQueueProcessing(settings: ref.read(settingsProvider));
+    }
+  }
+
+  Future<void> addBatchJobs(List<ProcessingJob> jobs, {bool startImmediately = true}) async {
+    for (final job in jobs) {
+      await _db.saveJob(job);
+    }
+    await loadJobs();
+    if (startImmediately) {
+      JobScheduler().triggerQueueProcessing(settings: ref.read(settingsProvider));
+    }
+  }
+
+  void processAllQueued() {
+    JobScheduler().triggerQueueProcessing(settings: ref.read(settingsProvider));
+  }
+
+  void processSelectedQueued(Set<String> jobIds) {
+    JobScheduler().triggerQueueProcessing(
+      settings: ref.read(settingsProvider),
+      onlyJobIds: jobIds,
+    );
+  }
+
+  Future<void> pauseJob(String id) async {
+    await JobScheduler().pauseJob(id);
+    await loadJobs();
   }
 
   Future<void> deleteJob(String id) async {
@@ -147,17 +168,22 @@ class JobsNotifier extends AsyncNotifier<List<ProcessingJob>> {
   }
 
   Future<void> retryJob(String id) async {
-    await JobScheduler().retryJob(id);
+    await JobScheduler().retryJob(id, settings: ref.read(settingsProvider));
     await loadJobs();
   }
 
   Future<void> resumeJob(String id) async {
-    await JobScheduler().resumeJob(id);
+    await JobScheduler().resumeJob(id, settings: ref.read(settingsProvider));
     await loadJobs();
   }
 
   Future<void> cancelJob(String id) async {
     await JobScheduler().cancelJob(id);
+    await loadJobs();
+  }
+
+  Future<void> reorderPriority(String id, int newPriority) async {
+    await JobScheduler().reorderJobPriority(id, newPriority);
     await loadJobs();
   }
 
@@ -171,15 +197,33 @@ final jobsProvider = AsyncNotifierProvider<JobsNotifier, List<ProcessingJob>>(
   JobsNotifier.new,
 );
 
+// --- SERVER CONFIGS PROVIDER ---
+final serverConfigsProvider = FutureProvider<List<AiServerConfig>>((ref) async {
+  return await AppDatabase().getServerConfigs();
+});
+
+final activeServerConfigProvider = FutureProvider<AiServerConfig?>((ref) async {
+  return await AppDatabase().getActiveServerConfig();
+});
+
+// --- BENCHMARKS & ERROR LOGS PROVIDERS ---
+final benchmarksProvider = FutureProvider<List<ProcessingBenchmark>>((ref) async {
+  return await AppDatabase().getRecentBenchmarks();
+});
+
+final errorLogsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+  return await AppDatabase().getErrorLogs();
+});
+
 // --- CURRENT PROJECT CUES PROVIDER ---
 final projectCuesProvider = FutureProvider.family<List<SubtitleCue>, String>((ref, projectId) async {
-  final db = AppDatabase();
-  return await db.getCuesForProject(projectId);
+  return await AppDatabase().getCuesForProject(projectId);
 });
 
 // --- WHISPER MODELS PROVIDER ---
 final whisperModelsProvider = FutureProvider<List<WhisperModelInfo>>((ref) async {
-  return await WhisperModelManager().getModelsWithStatus();
+  final settings = ref.watch(settingsProvider);
+  return await WhisperModelManager().getModelsWithStatus(customDirectory: settings.customModelDirectory);
 });
 
 // --- LANGUAGE PACKS PROVIDER ---

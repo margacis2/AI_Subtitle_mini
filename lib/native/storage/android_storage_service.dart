@@ -109,4 +109,15 @@ class AndroidStorageService {
       return false;
     }
   }
+
+  /// Clears temporary extracted WAVs and chunk directories in app cache.
+  static Future<int> clearTempCache() async {
+    if (!Platform.isAndroid) return 0;
+    try {
+      final res = await _channel.invokeMethod<int>('clearTempCache');
+      return res ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
 }

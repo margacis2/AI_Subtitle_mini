@@ -2,9 +2,11 @@ import 'dart:async';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
-import '../../domain/entities/project.dart';
-import '../../domain/entities/subtitle_cue.dart';
+import '../../domain/entities/benchmark_record.dart';
 import '../../domain/entities/processing_job.dart';
+import '../../domain/entities/project.dart';
+import '../../domain/entities/server_config.dart';
+import '../../domain/entities/subtitle_cue.dart';
 
 class AppDatabase {
   static final AppDatabase _instance = AppDatabase._internal();
@@ -19,41 +21,48 @@ class AppDatabase {
     return _db!;
   }
 
+  Future<void> _safeAlter(Database db, String sql) async {
+    try {
+      await db.execute(sql);
+    } catch (_) {
+      // Column or index may already exist on partial upgrade
+    }
+  }
+
   Future<Database> _initDb() async {
     final docsDir = await getApplicationDocumentsDirectory();
     final dbPath = p.join(docsDir.path, 'ai_subtitle_studio.db');
 
     return await openDatabase(
       dbPath,
-      version: 3,
+      version: 4,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
+        await db.rawQuery('PRAGMA journal_mode = WAL');
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
-          try {
-            await db.execute("ALTER TABLE projects ADD COLUMN selected_model TEXT DEFAULT 'base'");
-          } catch (_) {}
-          try {
-            await db.execute("ALTER TABLE processing_jobs ADD COLUMN selected_model TEXT DEFAULT 'base'");
-          } catch (_) {}
+          await _safeAlter(db, "ALTER TABLE projects ADD COLUMN selected_model TEXT DEFAULT 'base'");
+          await _safeAlter(db, "ALTER TABLE processing_jobs ADD COLUMN selected_model TEXT DEFAULT 'base'");
         }
         if (oldVersion < 3) {
-          try {
-            await db.execute('ALTER TABLE processing_jobs ADD COLUMN elapsed_seconds INTEGER');
-          } catch (_) {}
-          try {
-            await db.execute('ALTER TABLE processing_jobs ADD COLUMN eta_seconds INTEGER');
-          } catch (_) {}
-          try {
-            await db.execute('ALTER TABLE processing_jobs ADD COLUMN audio_duration_seconds INTEGER');
-          } catch (_) {}
-          try {
-            await db.execute('ALTER TABLE processing_jobs ADD COLUMN current_chunk INTEGER');
-          } catch (_) {}
-          try {
-            await db.execute('ALTER TABLE processing_jobs ADD COLUMN total_chunks INTEGER');
-          } catch (_) {}
+          await _safeAlter(db, 'ALTER TABLE processing_jobs ADD COLUMN elapsed_seconds INTEGER');
+          await _safeAlter(db, 'ALTER TABLE processing_jobs ADD COLUMN eta_seconds INTEGER');
+          await _safeAlter(db, 'ALTER TABLE processing_jobs ADD COLUMN audio_duration_seconds INTEGER');
+          await _safeAlter(db, 'ALTER TABLE processing_jobs ADD COLUMN current_chunk INTEGER');
+          await _safeAlter(db, 'ALTER TABLE processing_jobs ADD COLUMN total_chunks INTEGER');
+        }
+        if (oldVersion < 4) {
+          await _safeAlter(db, "ALTER TABLE projects ADD COLUMN execution_mode TEXT DEFAULT 'local'");
+          await _safeAlter(db, "ALTER TABLE projects ADD COLUMN output_mode TEXT DEFAULT 'translatedOnly'");
+
+          await _safeAlter(db, 'ALTER TABLE processing_jobs ADD COLUMN priority INTEGER DEFAULT 100');
+          await _safeAlter(db, "ALTER TABLE processing_jobs ADD COLUMN execution_mode TEXT DEFAULT 'local'");
+          await _safeAlter(db, "ALTER TABLE processing_jobs ADD COLUMN performance_profile TEXT DEFAULT 'balanced'");
+          await _safeAlter(db, 'ALTER TABLE processing_jobs ADD COLUMN rtf REAL');
+          await _safeAlter(db, 'ALTER TABLE processing_jobs ADD COLUMN paused_at_chunk INTEGER');
+
+          await _createV4Tables(db);
         }
       },
       onCreate: (db, version) async {
@@ -71,7 +80,9 @@ class AppDatabase {
             cue_count INTEGER NOT NULL DEFAULT 0,
             duration_ms INTEGER,
             selected_model TEXT DEFAULT 'base',
-            status TEXT NOT NULL
+            status TEXT NOT NULL,
+            execution_mode TEXT DEFAULT 'local',
+            output_mode TEXT DEFAULT 'translatedOnly'
           )
         ''');
 
@@ -88,6 +99,10 @@ class AppDatabase {
             custom_style TEXT,
             FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
           )
+        ''');
+
+        await db.execute('''
+          CREATE INDEX idx_cues_project_order ON subtitle_cues(project_id, cue_index, start_ms)
         ''');
 
         await db.execute('''
@@ -122,7 +137,12 @@ class AppDatabase {
             eta_seconds INTEGER,
             audio_duration_seconds INTEGER,
             current_chunk INTEGER,
-            total_chunks INTEGER
+            total_chunks INTEGER,
+            priority INTEGER DEFAULT 100,
+            execution_mode TEXT DEFAULT 'local',
+            performance_profile TEXT DEFAULT 'balanced',
+            rtf REAL,
+            paused_at_chunk INTEGER
           )
         ''');
 
@@ -136,8 +156,59 @@ class AppDatabase {
             installed_at TEXT NOT NULL
           )
         ''');
+
+        await _createV4Tables(db);
       },
     );
+  }
+
+  Future<void> _createV4Tables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS server_configs (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        api_format TEXT NOT NULL,
+        base_url TEXT NOT NULL,
+        port INTEGER,
+        transcription_model_id TEXT NOT NULL,
+        translation_model_id TEXT NOT NULL,
+        timeout_seconds INTEGER NOT NULL DEFAULT 120,
+        retry_count INTEGER NOT NULL DEFAULT 2,
+        auth_header_name TEXT NOT NULL DEFAULT 'Authorization',
+        is_active INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS processing_benchmarks (
+        id TEXT PRIMARY KEY,
+        job_id TEXT NOT NULL,
+        model_id TEXT NOT NULL,
+        backend TEXT NOT NULL,
+        device_abi TEXT NOT NULL,
+        audio_duration_ms INTEGER NOT NULL,
+        load_time_ms INTEGER NOT NULL,
+        process_time_ms INTEGER NOT NULL,
+        rtf REAL NOT NULL,
+        available_ram_mb INTEGER NOT NULL,
+        threads INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS error_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT NOT NULL,
+        level TEXT NOT NULL,
+        message TEXT NOT NULL,
+        details TEXT,
+        created_at TEXT NOT NULL
+      )
+    ''');
   }
 
   // --- PROJECTS ---
@@ -163,16 +234,16 @@ class AppDatabase {
       whereArgs: [project.id],
     );
     if (updated == 0) {
-      await db.insert(
-        'projects',
-        project.toMap(),
-      );
+      await db.insert('projects', project.toMap());
     }
   }
 
   Future<void> deleteProject(String id) async {
     final db = await database;
-    await db.delete('projects', where: 'id = ?', whereArgs: [id]);
+    await db.transaction((txn) async {
+      await txn.delete('processing_jobs', where: 'project_id = ?', whereArgs: [id]);
+      await txn.delete('projects', where: 'id = ?', whereArgs: [id]);
+    });
   }
 
   // --- SUBTITLE CUES ---
@@ -191,11 +262,13 @@ class AppDatabase {
     final db = await database;
     await db.transaction((txn) async {
       await txn.delete('subtitle_cues', where: 'project_id = ?', whereArgs: [projectId]);
+      final batch = txn.batch();
       for (int i = 0; i < cues.length; i++) {
         final cue = cues[i].copyWith(cueIndex: i + 1, projectId: projectId);
         final map = cue.toMap()..remove('id');
-        await txn.insert('subtitle_cues', map);
+        batch.insert('subtitle_cues', map);
       }
+      await batch.commit(noResult: true);
       await txn.update(
         'projects',
         {
@@ -218,14 +291,16 @@ class AppDatabase {
       );
       int startingIndex = (existingCountMap.first['cnt'] as int? ?? 0) + 1;
 
+      final batch = txn.batch();
       for (int i = 0; i < newCues.length; i++) {
         final cue = newCues[i].copyWith(
           cueIndex: startingIndex + i,
           projectId: projectId,
         );
         final map = cue.toMap()..remove('id');
-        await txn.insert('subtitle_cues', map);
+        batch.insert('subtitle_cues', map);
       }
+      await batch.commit(noResult: true);
 
       await txn.update(
         'projects',
@@ -246,12 +321,7 @@ class AppDatabase {
 
   Future<void> updateCue(SubtitleCue cue) async {
     final db = await database;
-    await db.update(
-      'subtitle_cues',
-      cue.toMap(),
-      where: 'id = ?',
-      whereArgs: [cue.id],
-    );
+    await db.update('subtitle_cues', cue.toMap(), where: 'id = ?', whereArgs: [cue.id]);
   }
 
   Future<void> deleteCue(int id) async {
@@ -262,7 +332,10 @@ class AppDatabase {
   // --- PROCESSING JOBS ---
   Future<List<ProcessingJob>> getAllJobs() async {
     final db = await database;
-    final maps = await db.query('processing_jobs', orderBy: 'created_at DESC');
+    final maps = await db.query(
+      'processing_jobs',
+      orderBy: 'priority ASC, created_at DESC',
+    );
     return maps.map((m) => ProcessingJob.fromMap(m)).toList();
   }
 
@@ -271,6 +344,25 @@ class AppDatabase {
     final maps = await db.query('processing_jobs', where: 'id = ?', whereArgs: [id]);
     if (maps.isEmpty) return null;
     return ProcessingJob.fromMap(maps.first);
+  }
+
+  Future<bool> hasActiveJobForInput(String inputPath) async {
+    final db = await database;
+    final maps = await db.query(
+      'processing_jobs',
+      where: 'input_path = ? AND stage IN (?, ?, ?, ?, ?, ?)',
+      whereArgs: [
+        inputPath,
+        'queued',
+        'preparing',
+        'extractingAudio',
+        'transcribing',
+        'translating',
+        'formatting',
+      ],
+      limit: 1,
+    );
+    return maps.isNotEmpty;
   }
 
   Future<void> saveJob(ProcessingJob job) async {
@@ -282,11 +374,18 @@ class AppDatabase {
       whereArgs: [job.id],
     );
     if (updated == 0) {
-      await db.insert(
-        'processing_jobs',
-        job.toMap(),
-      );
+      await db.insert('processing_jobs', job.toMap());
     }
+  }
+
+  Future<void> updateJobPriority(String id, int priority) async {
+    final db = await database;
+    await db.update(
+      'processing_jobs',
+      {'priority': priority},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
   }
 
   Future<void> deleteJob(String id) async {
@@ -369,5 +468,91 @@ class AppDatabase {
   Future<void> removeLanguagePackInstallation(String id) async {
     final db = await database;
     await db.delete('language_pack_installations', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // --- SERVER CONFIGS ---
+  Future<List<AiServerConfig>> getServerConfigs() async {
+    final db = await database;
+    final maps = await db.query('server_configs', orderBy: 'is_active DESC, updated_at DESC');
+    return maps.map((m) => AiServerConfig.fromMap(m)).toList();
+  }
+
+  Future<AiServerConfig?> getActiveServerConfig() async {
+    final db = await database;
+    final maps = await db.query('server_configs', where: 'is_active = 1', limit: 1);
+    if (maps.isEmpty) return null;
+    return AiServerConfig.fromMap(maps.first);
+  }
+
+  Future<void> saveServerConfig(AiServerConfig config) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      if (config.isActive) {
+        await txn.update('server_configs', {'is_active': 0});
+      }
+      final updated = await txn.update(
+        'server_configs',
+        config.toMap(),
+        where: 'id = ?',
+        whereArgs: [config.id],
+      );
+      if (updated == 0) {
+        await txn.insert('server_configs', config.toMap());
+      }
+    });
+  }
+
+  Future<void> setActiveServerConfig(String id) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.update('server_configs', {'is_active': 0});
+      await txn.update('server_configs', {'is_active': 1}, where: 'id = ?', whereArgs: [id]);
+    });
+  }
+
+  Future<void> deleteServerConfig(String id) async {
+    final db = await database;
+    await db.delete('server_configs', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // --- BENCHMARKS ---
+  Future<void> recordBenchmark(ProcessingBenchmark record) async {
+    final db = await database;
+    await db.insert('processing_benchmarks', record.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<List<ProcessingBenchmark>> getRecentBenchmarks({int limit = 30}) async {
+    final db = await database;
+    final maps = await db.query('processing_benchmarks', orderBy: 'created_at DESC', limit: limit);
+    return maps.map((m) => ProcessingBenchmark.fromMap(m)).toList();
+  }
+
+  // --- ERROR LOGS ---
+  Future<void> logError({
+    required String source,
+    String level = 'ERROR',
+    required String message,
+    String? details,
+  }) async {
+    try {
+      final db = await database;
+      await db.insert('error_logs', {
+        'source': source,
+        'level': level,
+        'message': message,
+        'details': details,
+        'created_at': DateTime.now().toIso8601String(),
+      });
+    } catch (_) {}
+  }
+
+  Future<List<Map<String, dynamic>>> getErrorLogs({int limit = 50}) async {
+    final db = await database;
+    return await db.query('error_logs', orderBy: 'id DESC', limit: limit);
+  }
+
+  Future<void> clearErrorLogs() async {
+    final db = await database;
+    await db.delete('error_logs');
   }
 }

@@ -5,29 +5,78 @@ import '../../../domain/entities/processing_job.dart';
 import '../../providers.dart';
 import 'job_details_sheet.dart';
 
-class BatchQueueScreen extends ConsumerWidget {
+class BatchQueueScreen extends ConsumerStatefulWidget {
   const BatchQueueScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<BatchQueueScreen> createState() => _BatchQueueScreenState();
+}
+
+class _BatchQueueScreenState extends ConsumerState<BatchQueueScreen> {
+  final Set<String> _selectedIds = {};
+  bool _selectionMode = false;
+
+  @override
+  Widget build(BuildContext context) {
     final jobsAsync = ref.watch(jobsProvider);
+    final diagAsync = ref.watch(diagnosticsProvider);
     final theme = Theme.of(context);
+    final thermalCode = diagAsync.maybeWhen(data: (d) => d.thermalStatusCode, orElse: () => -1);
+    final thermalLabel = diagAsync.maybeWhen(data: (d) => d.thermalStatusLabel, orElse: () => '');
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Live Processing Queue'),
+        title: Text(_selectionMode ? '${_selectedIds.length} Selected' : 'Batch Processing Queue'),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.cleaning_services_outlined),
-            tooltip: 'Clear Finished Jobs',
-            onPressed: () => ref.read(jobsProvider.notifier).clearCompleted(),
-          ),
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'Refresh Queue',
-            onPressed: () => ref.read(jobsProvider.notifier).loadJobs(),
-          ),
+          if (_selectionMode) ...[
+            IconButton(
+              icon: const Icon(Icons.play_arrow_rounded),
+              tooltip: 'Process Selected',
+              onPressed: _selectedIds.isEmpty
+                  ? null
+                  : () {
+                      ref.read(jobsProvider.notifier).processSelectedQueued(_selectedIds);
+                      setState(() {
+                        _selectionMode = false;
+                        _selectedIds.clear();
+                      });
+                    },
+            ),
+            IconButton(
+              icon: const Icon(Icons.close_rounded),
+              onPressed: () => setState(() {
+                _selectionMode = false;
+                _selectedIds.clear();
+              }),
+            ),
+          ] else ...[
+            IconButton(
+              icon: const Icon(Icons.checklist_rounded),
+              tooltip: 'Select Jobs',
+              onPressed: () => setState(() => _selectionMode = true),
+            ),
+            IconButton(
+              icon: const Icon(Icons.play_circle_outline_rounded),
+              tooltip: 'Process All Queued',
+              onPressed: () => ref.read(jobsProvider.notifier).processAllQueued(),
+            ),
+            IconButton(
+              icon: const Icon(Icons.cleaning_services_outlined),
+              tooltip: 'Clear Finished Jobs',
+              onPressed: () => ref.read(jobsProvider.notifier).clearCompleted(),
+            ),
+            IconButton(
+              icon: const Icon(Icons.refresh_rounded),
+              tooltip: 'Refresh Queue',
+              onPressed: () => ref.read(jobsProvider.notifier).loadJobs(),
+            ),
+          ],
         ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => context.push('/new-project'),
+        icon: const Icon(Icons.add_rounded),
+        label: const Text('Add Media'),
       ),
       body: jobsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -73,14 +122,14 @@ class BatchQueueScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'All background transcription and translation jobs have finished.',
+                      'Add one or more videos/audio files to transcribe and translate in the background.',
                       style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 24),
                     FilledButton.icon(
                       icon: const Icon(Icons.add_rounded),
-                      label: const Text('Start New Conversion'),
+                      label: const Text('New Transcription'),
                       onPressed: () => context.push('/new-project'),
                     ),
                   ],
@@ -89,32 +138,120 @@ class BatchQueueScreen extends ConsumerWidget {
             );
           }
 
-          return ListView.separated(
-            padding: const EdgeInsets.all(16),
-            itemCount: jobs.length,
-            separatorBuilder: (context, index) => const SizedBox(height: 12),
-            itemBuilder: (context, index) {
-              final job = jobs[index];
-              return _ModernJobCard(
-                job: job,
-                onTap: () {
-                  showModalBottomSheet(
-                    context: context,
-                    isScrollControlled: true,
-                    backgroundColor: theme.cardTheme.color,
-                    shape: const RoundedRectangleBorder(
-                      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          final activeJobs = jobs.where((j) => j.stage.isActive).toList();
+          final avgProgress = activeJobs.isEmpty
+              ? 0.0
+              : activeJobs.fold<double>(0.0, (s, j) => s + j.progress) / activeJobs.length;
+
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+            children: [
+              if (thermalCode >= 3)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.withAlpha(25),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.orangeAccent),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.thermostat_rounded, color: Colors.orangeAccent),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Thermal Guard Active ($thermalLabel): CPU threads reduced automatically.',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (activeJobs.isNotEmpty) ...[
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Overall Queue (${activeJobs.length} active/queued)',
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            Text('${(avgProgress * 100).round()}%', style: const TextStyle(fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: LinearProgressIndicator(value: avgProgress, minHeight: 6),
+                        ),
+                      ],
                     ),
-                    builder: (ctx) => JobDetailsSheet(
-                      job: job,
-                      onRetry: () => ref.read(jobsProvider.notifier).retryJob(job.id),
-                      onCancel: () => ref.read(jobsProvider.notifier).cancelJob(job.id),
-                      onDelete: () => ref.read(jobsProvider.notifier).deleteJob(job.id),
-                    ),
-                  );
-                },
-              );
-            },
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              ...jobs.asMap().entries.map((entry) {
+                final index = entry.key;
+                final job = entry.value;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _ModernJobCard(
+                    job: job,
+                    selectionMode: _selectionMode,
+                    selected: _selectedIds.contains(job.id),
+                    onToggleSelect: () {
+                      setState(() {
+                        if (_selectedIds.contains(job.id)) {
+                          _selectedIds.remove(job.id);
+                        } else {
+                          _selectedIds.add(job.id);
+                        }
+                      });
+                    },
+                    onMoveUp: job.stage == JobStage.queued && index > 0
+                        ? () => ref.read(jobsProvider.notifier).reorderPriority(job.id, (job.priority - 15).clamp(1, 999))
+                        : null,
+                    onMoveDown: job.stage == JobStage.queued && index < jobs.length - 1
+                        ? () => ref.read(jobsProvider.notifier).reorderPriority(job.id, (job.priority + 15).clamp(1, 999))
+                        : null,
+                    onTap: () {
+                      if (_selectionMode) {
+                        setState(() {
+                          if (_selectedIds.contains(job.id)) {
+                            _selectedIds.remove(job.id);
+                          } else {
+                            _selectedIds.add(job.id);
+                          }
+                        });
+                        return;
+                      }
+                      showModalBottomSheet(
+                        context: context,
+                        isScrollControlled: true,
+                        backgroundColor: theme.cardTheme.color,
+                        shape: const RoundedRectangleBorder(
+                          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                        ),
+                        builder: (ctx) => JobDetailsSheet(
+                          job: job,
+                          onRetry: () => ref.read(jobsProvider.notifier).retryJob(job.id),
+                          onPause: () => ref.read(jobsProvider.notifier).pauseJob(job.id),
+                          onResume: () => ref.read(jobsProvider.notifier).resumeJob(job.id),
+                          onCancel: () => ref.read(jobsProvider.notifier).cancelJob(job.id),
+                          onDelete: () => ref.read(jobsProvider.notifier).deleteJob(job.id),
+                        ),
+                      );
+                    },
+                  ),
+                );
+              }),
+            ],
           );
         },
       ),
@@ -124,9 +261,22 @@ class BatchQueueScreen extends ConsumerWidget {
 
 class _ModernJobCard extends ConsumerWidget {
   final ProcessingJob job;
+  final bool selectionMode;
+  final bool selected;
+  final VoidCallback onToggleSelect;
+  final VoidCallback? onMoveUp;
+  final VoidCallback? onMoveDown;
   final VoidCallback onTap;
 
-  const _ModernJobCard({required this.job, required this.onTap});
+  const _ModernJobCard({
+    required this.job,
+    required this.selectionMode,
+    required this.selected,
+    required this.onToggleSelect,
+    this.onMoveUp,
+    this.onMoveDown,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -138,35 +288,35 @@ class _ModernJobCard extends ConsumerWidget {
 
     switch (job.stage) {
       case JobStage.queued:
-        statusColor = const Color(0xFFF59E0B); // Amber
+        statusColor = const Color(0xFFF59E0B);
         statusIcon = Icons.hourglass_top_rounded;
-        statusLabel = 'In Queue';
+        statusLabel = 'Queued';
         break;
       case JobStage.preparing:
-        statusColor = const Color(0xFF06B6D4); // Cyan
+        statusColor = const Color(0xFF06B6D4);
         statusIcon = Icons.tune_rounded;
         statusLabel = 'Preparing';
         break;
       case JobStage.extractingAudio:
-        statusColor = const Color(0xFF06B6D4); // Cyan
+        statusColor = const Color(0xFF06B6D4);
         statusIcon = Icons.graphic_eq_rounded;
         statusLabel = 'Extracting Audio';
         break;
       case JobStage.running:
       case JobStage.transcribing:
-        statusColor = const Color(0xFF6366F1); // Indigo
+        statusColor = const Color(0xFF6366F1);
         statusIcon = Icons.record_voice_over_rounded;
-        statusLabel = 'Transcribing Speech';
+        statusLabel = 'Transcribing';
         break;
       case JobStage.translating:
-        statusColor = const Color(0xFF8B5CF6); // Violet
+        statusColor = const Color(0xFF8B5CF6);
         statusIcon = Icons.translate_rounded;
-        statusLabel = 'Neural Translation';
+        statusLabel = 'Translating';
         break;
       case JobStage.formatting:
-        statusColor = const Color(0xFF3B82F6); // Blue
+        statusColor = const Color(0xFF3B82F6);
         statusIcon = Icons.auto_awesome_rounded;
-        statusLabel = 'Formatting Cues';
+        statusLabel = 'Formatting';
         break;
       case JobStage.paused:
         statusColor = Colors.orangeAccent;
@@ -174,17 +324,17 @@ class _ModernJobCard extends ConsumerWidget {
         statusLabel = 'Paused';
         break;
       case JobStage.recoverable:
-        statusColor = const Color(0xFFF59E0B); // Amber
+        statusColor = const Color(0xFFF59E0B);
         statusIcon = Icons.replay_rounded;
         statusLabel = 'Interrupted (Recoverable)';
         break;
       case JobStage.completed:
-        statusColor = const Color(0xFF10B981); // Emerald
+        statusColor = const Color(0xFF10B981);
         statusIcon = Icons.check_circle_rounded;
         statusLabel = 'Completed';
         break;
       case JobStage.failed:
-        statusColor = const Color(0xFFEF4444); // Red
+        statusColor = const Color(0xFFEF4444);
         statusIcon = Icons.error_rounded;
         statusLabel = 'Failed';
         break;
@@ -208,15 +358,18 @@ class _ModernJobCard extends ConsumerWidget {
             children: [
               Row(
                 children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: statusColor.withAlpha(35),
-                      borderRadius: BorderRadius.circular(12),
+                  if (selectionMode)
+                    Checkbox(value: selected, onChanged: (_) => onToggleSelect())
+                  else
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: statusColor.withAlpha(35),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(statusIcon, color: statusColor, size: 22),
                     ),
-                    child: Icon(statusIcon, color: statusColor, size: 22),
-                  ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -231,29 +384,13 @@ class _ModernJobCard extends ConsumerWidget {
                         const SizedBox(height: 2),
                         Row(
                           children: [
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(
-                                color: statusColor,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
                             Text(
-                              statusLabel,
-                              style: TextStyle(
-                                color: statusColor,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
+                              '$statusLabel · ${job.executionMode.displayName}',
+                              style: TextStyle(color: statusColor, fontSize: 12, fontWeight: FontWeight.w600),
                             ),
                             if (isProcessing) ...[
                               const SizedBox(width: 8),
-                              Text(
-                                '${(job.progress * 100).toInt()}%',
-                                style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.bold),
-                              ),
+                              Text('${(job.progress * 100).toInt()}%', style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.bold)),
                             ],
                           ],
                         ),
@@ -263,22 +400,18 @@ class _ModernJobCard extends ConsumerWidget {
                   if (job.stage == JobStage.completed)
                     FilledButton.tonalIcon(
                       style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                         visualDensity: VisualDensity.compact,
-                        backgroundColor: const Color(0xFF10B981).withAlpha(40),
-                        foregroundColor: const Color(0xFF10B981),
                       ),
                       icon: const Icon(Icons.arrow_forward_rounded, size: 16),
                       label: const Text('Open'),
                       onPressed: () => context.push('/editor/${job.projectId}'),
                     )
-                  else if (job.stage == JobStage.recoverable)
+                  else if (job.stage == JobStage.paused || job.stage == JobStage.recoverable)
                     FilledButton.tonalIcon(
                       style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                         visualDensity: VisualDensity.compact,
-                        backgroundColor: const Color(0xFFF59E0B).withAlpha(40),
-                        foregroundColor: const Color(0xFFF59E0B),
                       ),
                       icon: const Icon(Icons.play_arrow_rounded, size: 16),
                       label: const Text('Resume'),
@@ -287,29 +420,35 @@ class _ModernJobCard extends ConsumerWidget {
                   else if (job.stage == JobStage.failed)
                     IconButton(
                       icon: const Icon(Icons.refresh_rounded, color: Colors.amber),
-                      tooltip: 'Retry Job',
                       onPressed: () => ref.read(jobsProvider.notifier).retryJob(job.id),
                     )
+                  else if (job.stage == JobStage.queued)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (onMoveUp != null)
+                          IconButton(icon: const Icon(Icons.arrow_upward_rounded, size: 18), onPressed: onMoveUp),
+                        if (onMoveDown != null)
+                          IconButton(icon: const Icon(Icons.arrow_downward_rounded, size: 18), onPressed: onMoveDown),
+                      ],
+                    )
                   else if (isProcessing)
-                    const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2.2),
+                    IconButton(
+                      icon: const Icon(Icons.pause_rounded),
+                      tooltip: 'Pause',
+                      onPressed: () => ref.read(jobsProvider.notifier).pauseJob(job.id),
                     ),
                 ],
               ),
               if (job.currentStep != null) ...[
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 Text(
                   job.currentStep!,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    fontStyle: FontStyle.italic,
-                  ),
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 ),
               ],
               if (isProcessing) ...[
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(6),
                   child: LinearProgressIndicator(
@@ -319,83 +458,29 @@ class _ModernJobCard extends ConsumerWidget {
                     valueColor: AlwaysStoppedAnimation<Color>(statusColor),
                   ),
                 ),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.surfaceContainerHighest.withAlpha(50),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: theme.dividerColor.withAlpha(40)),
-                  ),
-                  child: Column(
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(Icons.timer_outlined, size: 14, color: theme.colorScheme.primary),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Elapsed: ${job.formattedElapsed ?? "00:00"}',
-                                style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w600),
-                              ),
-                            ],
-                          ),
-                          Text(
-                            job.formattedEta != null
-                                ? 'Remaining: ~${job.formattedEta}'
-                                : (job.elapsedSeconds != null && job.elapsedSeconds! > 5
-                                    ? 'Calculating remaining...'
-                                    : 'Estimating...'),
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: statusColor,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (job.formattedEstimatedTotal != null || job.formattedAudioDuration != null || (job.totalChunks != null && job.totalChunks! > 1)) ...[
-                        const SizedBox(height: 6),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            if (job.formattedAudioDuration != null)
-                              Text(
-                                'Audio: ${job.formattedAudioDuration}',
-                                style: theme.textTheme.labelSmall?.copyWith(color: Colors.grey),
-                              ),
-                            if (job.currentChunk != null && job.totalChunks != null && job.totalChunks! > 1)
-                              Text(
-                                'Chunk: ${job.currentChunk} / ${job.totalChunks}',
-                                style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w500),
-                              ),
-                            if (job.formattedEstimatedTotal != null)
-                              Text(
-                                'Est. Total: ${job.formattedEstimatedTotal}',
-                                style: theme.textTheme.labelSmall?.copyWith(color: Colors.grey),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
+                  children: [
+                    if (job.formattedElapsed != null)
+                      Text('Elapsed: ${job.formattedElapsed}', style: theme.textTheme.labelSmall),
+                    if (job.formattedEta != null)
+                      Text('ETA: ~${job.formattedEta}', style: theme.textTheme.labelSmall?.copyWith(color: statusColor)),
+                    if (job.currentChunk != null && job.totalChunks != null && job.totalChunks! > 1)
+                      Text('Chunk ${job.currentChunk}/${job.totalChunks}', style: theme.textTheme.labelSmall),
+                    if (job.rtf != null && job.rtf! > 0)
+                      Text('RTF ${job.rtf!.toStringAsFixed(2)}x', style: theme.textTheme.labelSmall),
+                  ],
                 ),
               ],
               if (job.errorDetails != null) ...[
                 const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.red.withAlpha(20),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    job.errorDetails!,
-                    style: const TextStyle(color: Colors.redAccent, fontSize: 12),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                Text(
+                  job.errorDetails!,
+                  style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ],

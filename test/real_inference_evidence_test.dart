@@ -211,7 +211,11 @@ All processing happens directly on your device.
 
     test('6. Whisper catalog definitions declare genuine models with SHA-256 hashes', () {
       final catalog = WhisperModelInfo.catalog;
-      expect(catalog.length, equals(4));
+      expect(catalog.length, equals(10));
+      for (final m in catalog) {
+        expect(m.sha256, isNotNull);
+        expect(m.sha256!.length, equals(64));
+      }
 
       final tiny = catalog.firstWhere((m) => m.id == 'tiny');
       expect(tiny.fileName, equals('ggml-tiny.bin'));

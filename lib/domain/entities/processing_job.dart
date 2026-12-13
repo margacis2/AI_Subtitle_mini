@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'performance_profile.dart';
 
 enum JobStage {
   queued,
@@ -25,7 +26,7 @@ enum JobStage {
       case JobStage.running:
         return 'Running';
       case JobStage.transcribing:
-        return 'Transcribing (Whisper)';
+        return 'Transcribing';
       case JobStage.translating:
         return 'Translating';
       case JobStage.formatting:
@@ -45,6 +46,14 @@ enum JobStage {
 
   bool get isActive =>
       this == JobStage.queued ||
+      this == JobStage.preparing ||
+      this == JobStage.extractingAudio ||
+      this == JobStage.running ||
+      this == JobStage.transcribing ||
+      this == JobStage.translating ||
+      this == JobStage.formatting;
+
+  bool get isRunning =>
       this == JobStage.preparing ||
       this == JobStage.extractingAudio ||
       this == JobStage.running ||
@@ -76,6 +85,11 @@ class ProcessingJob extends Equatable {
   final int? audioDurationSeconds;
   final int? currentChunk;
   final int? totalChunks;
+  final int priority;
+  final ExecutionMode executionMode;
+  final PerformanceProfile performanceProfile;
+  final double? rtf;
+  final int? pausedAtChunk;
 
   const ProcessingJob({
     required this.id,
@@ -97,38 +111,25 @@ class ProcessingJob extends Equatable {
     this.audioDurationSeconds,
     this.currentChunk,
     this.totalChunks,
+    this.priority = 100,
+    this.executionMode = ExecutionMode.local,
+    this.performanceProfile = PerformanceProfile.balanced,
+    this.rtf,
+    this.pausedAtChunk,
   });
 
-  String? get formattedElapsed {
-    if (elapsedSeconds == null) return null;
-    final d = Duration(seconds: elapsedSeconds!);
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    final h = d.inHours;
-    return h > 0 ? '${h.toString().padLeft(2, '0')}:$m:$s' : '$m:$s';
-  }
-
-  String? get formattedEta {
-    if (etaSeconds == null) return null;
-    final d = Duration(seconds: etaSeconds!);
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    final h = d.inHours;
-    return h > 0 ? '${h.toString().padLeft(2, '0')}:$m:$s' : '$m:$s';
-  }
+  String? get formattedElapsed => _fmtSecs(elapsedSeconds);
+  String? get formattedEta => _fmtSecs(etaSeconds);
+  String? get formattedAudioDuration => _fmtSecs(audioDurationSeconds);
 
   String? get formattedEstimatedTotal {
     if (elapsedSeconds == null || etaSeconds == null) return null;
-    final d = Duration(seconds: elapsedSeconds! + etaSeconds!);
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    final h = d.inHours;
-    return h > 0 ? '${h.toString().padLeft(2, '0')}:$m:$s' : '$m:$s';
+    return _fmtSecs(elapsedSeconds! + etaSeconds!);
   }
 
-  String? get formattedAudioDuration {
-    if (audioDurationSeconds == null) return null;
-    final d = Duration(seconds: audioDurationSeconds!);
+  static String? _fmtSecs(int? totalSecs) {
+    if (totalSecs == null) return null;
+    final d = Duration(seconds: totalSecs.clamp(0, 864000));
     final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
     final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
     final h = d.inHours;
@@ -143,8 +144,10 @@ class ProcessingJob extends Equatable {
     double? progress,
     String? currentStep,
     String? errorDetails,
+    bool clearErrorDetails = false,
     DateTime? createdAt,
     DateTime? completedAt,
+    bool clearCompletedAt = false,
     int? retryCount,
     String? inputPath,
     String? outputPath,
@@ -152,9 +155,15 @@ class ProcessingJob extends Equatable {
     String? selectedModel,
     int? elapsedSeconds,
     int? etaSeconds,
+    bool clearEta = false,
     int? audioDurationSeconds,
     int? currentChunk,
     int? totalChunks,
+    int? priority,
+    ExecutionMode? executionMode,
+    PerformanceProfile? performanceProfile,
+    double? rtf,
+    int? pausedAtChunk,
   }) {
     return ProcessingJob(
       id: id ?? this.id,
@@ -163,19 +172,24 @@ class ProcessingJob extends Equatable {
       stage: stage ?? this.stage,
       progress: progress ?? this.progress,
       currentStep: currentStep ?? this.currentStep,
-      errorDetails: errorDetails ?? this.errorDetails,
+      errorDetails: clearErrorDetails ? null : (errorDetails ?? this.errorDetails),
       createdAt: createdAt ?? this.createdAt,
-      completedAt: completedAt ?? this.completedAt,
+      completedAt: clearCompletedAt ? null : (completedAt ?? this.completedAt),
       retryCount: retryCount ?? this.retryCount,
       inputPath: inputPath ?? this.inputPath,
       outputPath: outputPath ?? this.outputPath,
       settings: settings ?? this.settings,
       selectedModel: selectedModel ?? this.selectedModel,
       elapsedSeconds: elapsedSeconds ?? this.elapsedSeconds,
-      etaSeconds: etaSeconds ?? this.etaSeconds,
+      etaSeconds: clearEta ? null : (etaSeconds ?? this.etaSeconds),
       audioDurationSeconds: audioDurationSeconds ?? this.audioDurationSeconds,
       currentChunk: currentChunk ?? this.currentChunk,
       totalChunks: totalChunks ?? this.totalChunks,
+      priority: priority ?? this.priority,
+      executionMode: executionMode ?? this.executionMode,
+      performanceProfile: performanceProfile ?? this.performanceProfile,
+      rtf: rtf ?? this.rtf,
+      pausedAtChunk: pausedAtChunk ?? this.pausedAtChunk,
     );
   }
 
@@ -200,6 +214,11 @@ class ProcessingJob extends Equatable {
       'audio_duration_seconds': audioDurationSeconds,
       'current_chunk': currentChunk,
       'total_chunks': totalChunks,
+      'priority': priority,
+      'execution_mode': executionMode.name,
+      'performance_profile': performanceProfile.name,
+      'rtf': rtf,
+      'paused_at_chunk': pausedAtChunk,
     };
   }
 
@@ -231,6 +250,11 @@ class ProcessingJob extends Equatable {
       audioDurationSeconds: map['audio_duration_seconds'] as int?,
       currentChunk: map['current_chunk'] as int?,
       totalChunks: map['total_chunks'] as int?,
+      priority: map['priority'] as int? ?? 100,
+      executionMode: ExecutionMode.fromName(map['execution_mode'] as String?),
+      performanceProfile: PerformanceProfile.fromName(map['performance_profile'] as String?),
+      rtf: (map['rtf'] as num?)?.toDouble(),
+      pausedAtChunk: map['paused_at_chunk'] as int?,
     );
   }
 
@@ -255,5 +279,10 @@ class ProcessingJob extends Equatable {
         audioDurationSeconds,
         currentChunk,
         totalChunks,
+        priority,
+        executionMode,
+        performanceProfile,
+        rtf,
+        pausedAtChunk,
       ];
 }

@@ -36,12 +36,12 @@ class AboutScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 const Text(
-                  'AI Sub Mini',
+                  'AI Subtitle Mini 2.0',
                   style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Version 1.0.0 (Open Source Edition)',
+                  'Version 2.0.0 (Hybrid C++ · Rust · Kotlin · Flutter)',
                   style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 ),
               ],
@@ -71,7 +71,7 @@ class AboutScreen extends StatelessWidget {
                   ),
                   SizedBox(height: 8),
                   Text(
-                    'AI Sub Mini processes all media, audio, and subtitle files exclusively on your local device hardware using on-device C/C++ neural inference (whisper.cpp). Your personal movies, voice recordings, and subtitle contents are never uploaded to any server, API, or third-party cloud service.',
+                    'In Local AI mode, AI Subtitle Mini 2.0 processes all media, audio, and subtitle files strictly on your device hardware using C++ whisper.cpp, Rust orchestration, and ONNX Runtime Mobile. Remote Cloud API or User-Hosted Server modes only transmit audio when explicitly selected by you.',
                     style: TextStyle(fontSize: 13, height: 1.4),
                   ),
                 ],
@@ -85,13 +85,13 @@ class AboutScreen extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Icons.code_rounded),
                   title: const Text('Open Source Components'),
-                  subtitle: const Text('whisper.cpp, FFmpeg, ONNX Runtime Mobile, Flutter, SQLite'),
+                  subtitle: const Text('whisper.cpp (MIT), FFmpegKit (LGPL/GPL), ONNX Runtime (MIT), Rust, Flutter, SQLite'),
                   trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
                   onTap: () {
                     showLicensePage(
                       context: context,
-                      applicationName: 'AI Sub Mini',
-                      applicationVersion: '1.0.0',
+                      applicationName: 'AI Subtitle Mini 2.0',
+                      applicationVersion: '2.0.0',
                       applicationIcon: const Icon(Icons.subtitles_rounded),
                     );
                   },

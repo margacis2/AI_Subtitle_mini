@@ -1,0 +1,159 @@
+{
+  "version": 1,
+  "skills": {
+    "flutter-accessibility": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-accessibility/SKILL.md",
+      "computedHash": "9efa8a28c6b3a1ec3de254b5681ec6429035f99df6df5c6d32dbf72251ed22b6"
+    },
+    "flutter-ai-integration": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-ai-integration/SKILL.md",
+      "computedHash": "7b148eceb518d51a30068f04cc7c307f6ceae3cf4004caf3e6081a37b6ffabc2"
+    },
+    "flutter-animation": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-animation/SKILL.md",
+      "computedHash": "8c65d6b10b4604c2d8a774363c405e04bf5a1f875577b1c51274d6dc24666091"
+    },
+    "flutter-authentication": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-authentication/SKILL.md",
+      "computedHash": "ddcbdaac5c7a2a78600d23cbf433fd7a1b381feed0e8c4063aaadc8c91fa1493"
+    },
+    "flutter-background-execution": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-background-execution/SKILL.md",
+      "computedHash": "df80e141e2bbd8ba933b34f36c551b09b61775a5de811607d30512d561b28e4c"
+    },
+    "flutter-figma-workflow": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-figma-workflow/SKILL.md",
+      "computedHash": "0882ed22e9ad30dd645d0a92ccd7cd439e955bb7fd3862d240c20f56dc937829"
+    },
+    "flutter-localization": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-localization/SKILL.md",
+      "computedHash": "dbc91d1ad15ce5163d7153bea8347593e2906292bede939bd1770bd8cbb42136"
+    },
+    "flutter-location-maps": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-location-maps/SKILL.md",
+      "computedHash": "8a87c1bcfa538519dc28b3a3b5eef81c74ffdfc2f0f848828d9480af6ecda763"
+    },
+    "flutter-media": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-media/SKILL.md",
+      "computedHash": "571142d06c59f718dccb150c464093fd59088725ea3242bd57d707df60892d4f"
+    },
+    "flutter-networking": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-networking/SKILL.md",
+      "computedHash": "2134e364cc55199de9f9be29547d24e89e70c46aceb3fbc2dc205bad40f5e46b"
+    },
+    "flutter-notifications": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-notifications/SKILL.md",
+      "computedHash": "fb2a01c3559c0d951c35599c94d8ca765cdb0e3c7df9cbf065256e265f883307"
+    },
+    "flutter-openapi-client": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-openapi-client/SKILL.md",
+      "computedHash": "ef6f5a371817b4da0c6c40e98e8da166031e7f046e131f1bcb4f75c1eb39cc1b"
+    },
+    "flutter-package-development": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-package-development/SKILL.md",
+      "computedHash": "de64fd8a4ed44da78a7610c44dd3002ae7d324207cb4a06a19ea79b7d0fcf489"
+    },
+    "flutter-persistence": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-persistence/SKILL.md",
+      "computedHash": "d5256b7bc929a2488392482e6d9a969731a454a4ddc0f1d1965de0c84c419bc0"
+    },
+    "flutter-platform-integration": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-platform-integration/SKILL.md",
+      "computedHash": "a3821f12fc4fbd83ef5f7e6d85890a1121971c4c9dc7f682a78f757895770ec8"
+    },
+    "flutter-responsive-layout": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-responsive-layout/SKILL.md",
+      "computedHash": "f6058cd6d1e3aa47ee20d2c1e038b51b8179588d1a90918b86c32a1b1f688f07"
+    },
+    "flutter-security": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-security/SKILL.md",
+      "computedHash": "4e6a8b9deb77abcf304e13a69742f5bc4447e2eafe098497e9e4ce6a5888a8f0"
+    },
+    "flutter-text-rendering": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-text-rendering/SKILL.md",
+      "computedHash": "c0f090fb043960c4eab301dc7a9f92dc8cf4c032523f057f585ac664b344feea"
+    },
+    "flutter-ui-design": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-ui-design/SKILL.md",
+      "computedHash": "51f6a843bab8864e0584e16e8f953fd67e2e3f971768e2ec2230e8d38431de55"
+    },
+    "flutter-ui-patterns": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-ui-patterns/SKILL.md",
+      "computedHash": "d796c399ca8fedb418227195546be930974aed32d9db61923b422ad539676bc5"
+    },
+    "flutter-visual-effects": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-visual-effects/SKILL.md",
+      "computedHash": "5562f552bfffcef7d7cc114cdcd58d4215bf69a6f894e31eafc6e51439722e9a"
+    },
+    "flutter-webview": {
+      "source": "thienqo/flutter-skills",
+      "ref": "v0.16.0",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-webview/SKILL.md",
+      "computedHash": "e89d5eda1ba0dd816ede9422b2e7d9f675571ff4810f87fc5ef7c60e9bab6f99"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "ai_sub_rust"
+version = "2.0.0"
+edition = "2021"
+description = "Memory-safe background job scheduler, thermal governor, and download verifier for AI Subtitle Mini 2.0"
+
+[lib]
+name = "ai_sub_rust"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
