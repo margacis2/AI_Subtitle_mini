@@ -30,20 +30,24 @@ class _BatchQueueScreenState extends ConsumerState<BatchQueueScreen> {
         actions: [
           if (_selectionMode) ...[
             IconButton(
-              icon: const Icon(Icons.play_arrow_rounded),
-              tooltip: 'Process Selected',
-              onPressed: _selectedIds.isEmpty
-                  ? null
-                  : () {
-                      ref.read(jobsProvider.notifier).processSelectedQueued(_selectedIds);
-                      setState(() {
-                        _selectionMode = false;
-                        _selectedIds.clear();
-                      });
-                    },
+              icon: const Icon(Icons.select_all_rounded),
+              tooltip: 'Select All',
+              onPressed: () {
+                final allJobs = jobsAsync.value ?? [];
+                setState(() {
+                  if (_selectedIds.length == allJobs.length) {
+                    _selectedIds.clear();
+                  } else {
+                    _selectedIds
+                      ..clear()
+                      ..addAll(allJobs.map((j) => j.id));
+                  }
+                });
+              },
             ),
             IconButton(
               icon: const Icon(Icons.close_rounded),
+              tooltip: 'Exit Selection',
               onPressed: () => setState(() {
                 _selectionMode = false;
                 _selectedIds.clear();
@@ -60,24 +64,161 @@ class _BatchQueueScreenState extends ConsumerState<BatchQueueScreen> {
               tooltip: 'Process All Queued',
               onPressed: () => ref.read(jobsProvider.notifier).processAllQueued(),
             ),
-            IconButton(
-              icon: const Icon(Icons.cleaning_services_outlined),
-              tooltip: 'Clear Finished Jobs',
-              onPressed: () => ref.read(jobsProvider.notifier).clearCompleted(),
-            ),
-            IconButton(
-              icon: const Icon(Icons.refresh_rounded),
-              tooltip: 'Refresh Queue',
-              onPressed: () => ref.read(jobsProvider.notifier).loadJobs(),
+            PopupMenuButton<String>(
+              tooltip: 'Queue Actions',
+              onSelected: (action) async {
+                if (action == 'select_all') {
+                  final allJobs = jobsAsync.value ?? [];
+                  setState(() {
+                    _selectionMode = true;
+                    _selectedIds
+                      ..clear()
+                      ..addAll(allJobs.map((j) => j.id));
+                  });
+                } else if (action == 'clear_completed') {
+                  await ref.read(jobsProvider.notifier).clearCompleted();
+                } else if (action == 'remove_failed') {
+                  await ref.read(jobsProvider.notifier).removeFailedJobs();
+                } else if (action == 'refresh') {
+                  await ref.read(jobsProvider.notifier).loadJobs();
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'select_all', child: Text('Select All')),
+                PopupMenuItem(value: 'clear_completed', child: Text('Clear Completed')),
+                PopupMenuItem(value: 'remove_failed', child: Text('Remove Failed')),
+                PopupMenuItem(value: 'refresh', child: Text('Refresh Queue')),
+              ],
             ),
           ],
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.push('/new-project'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Add Media'),
-      ),
+      bottomNavigationBar: _selectionMode
+          ? SafeArea(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  border: Border(top: BorderSide(color: theme.dividerColor)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Selected: ${_selectedIds.length} file(s)',
+                      style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          OutlinedButton.icon(
+                            icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                            label: const Text('Run Selected'),
+                            onPressed: _selectedIds.isEmpty
+                                ? null
+                                : () {
+                                    ref.read(jobsProvider.notifier).processSelectedQueued(_selectedIds);
+                                    setState(() {
+                                      _selectionMode = false;
+                                      _selectedIds.clear();
+                                    });
+                                  },
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: const Text('Retry Selected'),
+                            onPressed: _selectedIds.isEmpty
+                                ? null
+                                : () async {
+                                    final ids = Set<String>.from(_selectedIds);
+                                    await ref.read(jobsProvider.notifier).retrySelectedJobs(ids);
+                                    if (mounted) {
+                                      setState(() {
+                                        _selectionMode = false;
+                                        _selectedIds.clear();
+                                      });
+                                    }
+                                  },
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                            label: const Text('Cancel Selected'),
+                            onPressed: _selectedIds.isEmpty
+                                ? null
+                                : () async {
+                                    final ids = Set<String>.from(_selectedIds);
+                                    await ref.read(jobsProvider.notifier).cancelSelectedJobs(ids);
+                                    if (mounted) {
+                                      setState(() {
+                                        _selectionMode = false;
+                                        _selectedIds.clear();
+                                      });
+                                    }
+                                  },
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+                            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                            label: const Text('Delete Selected'),
+                            onPressed: _selectedIds.isEmpty
+                                ? null
+                                : () async {
+                                    final count = _selectedIds.length;
+                                    final confirmed = await showDialog<bool>(
+                                          context: context,
+                                          builder: (ctx) => AlertDialog(
+                                            title: const Text('Remove Queue Entries?'),
+                                            content: Text(
+                                              'Remove $count selected queue entry/entries?\n\n'
+                                              'Your original source video/audio files and saved subtitle projects will NOT be deleted.',
+                                            ),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () => Navigator.pop(ctx, false),
+                                                child: const Text('Cancel'),
+                                              ),
+                                              FilledButton(
+                                                style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+                                                onPressed: () => Navigator.pop(ctx, true),
+                                                child: const Text('Remove'),
+                                              ),
+                                            ],
+                                          ),
+                                        ) ??
+                                        false;
+                                    if (confirmed && mounted) {
+                                      final ids = Set<String>.from(_selectedIds);
+                                      await ref.read(jobsProvider.notifier).deleteSelectedJobs(ids);
+                                      if (mounted) {
+                                        setState(() {
+                                          _selectionMode = false;
+                                          _selectedIds.clear();
+                                        });
+                                      }
+                                    }
+                                  },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : null,
+      floatingActionButton: _selectionMode
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => context.push('/new-project'),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Add Media'),
+            ),
       body: jobsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, _) => Center(

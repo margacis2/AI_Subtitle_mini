@@ -79,7 +79,7 @@ class TranslationPackInfo extends Equatable {
       totalSizeBytes: 79000000, // ~79 MB
       encoderUrl: 'https://huggingface.co/Xenova/opus-mt-ja-en/resolve/main/onnx/encoder_model_quantized.onnx',
       decoderUrl: 'https://huggingface.co/Xenova/opus-mt-ja-en/resolve/main/onnx/decoder_model_quantized.onnx',
-      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-ja-en/raw/main/tokenizer.json',
+      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-ja-en/resolve/main/tokenizer.json',
       description: 'High-speed offline neural translation for anime, dramas, news, and conversations.',
     ),
     TranslationPackInfo(
@@ -92,7 +92,7 @@ class TranslationPackInfo extends Equatable {
       totalSizeBytes: 77000000, // ~77 MB
       encoderUrl: 'https://huggingface.co/Xenova/opus-mt-ko-en/resolve/main/onnx/encoder_model_quantized.onnx',
       decoderUrl: 'https://huggingface.co/Xenova/opus-mt-ko-en/resolve/main/onnx/decoder_model_quantized.onnx',
-      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-ko-en/raw/main/tokenizer.json',
+      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-ko-en/resolve/main/tokenizer.json',
       description: 'Specialized neural model for Korean television series, films, and podcasts.',
     ),
     TranslationPackInfo(
@@ -105,7 +105,7 @@ class TranslationPackInfo extends Equatable {
       totalSizeBytes: 76000000, // ~76 MB
       encoderUrl: 'https://huggingface.co/Xenova/opus-mt-hi-en/resolve/main/onnx/encoder_model_quantized.onnx',
       decoderUrl: 'https://huggingface.co/Xenova/opus-mt-hi-en/resolve/main/onnx/decoder_model_quantized.onnx',
-      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-hi-en/raw/main/tokenizer.json',
+      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-hi-en/resolve/main/tokenizer.json',
       description: 'Translates spoken Hindi dialogue into natural English subtitles using sequence-to-sequence neural inference.',
     ),
     TranslationPackInfo(
@@ -118,7 +118,7 @@ class TranslationPackInfo extends Equatable {
       totalSizeBytes: 78000000, // ~78 MB
       encoderUrl: 'https://huggingface.co/Xenova/opus-mt-en-hi/resolve/main/onnx/encoder_model_quantized.onnx',
       decoderUrl: 'https://huggingface.co/Xenova/opus-mt-en-hi/resolve/main/onnx/decoder_model_quantized.onnx',
-      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-en-hi/raw/main/tokenizer.json',
+      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-en-hi/resolve/main/tokenizer.json',
       description: 'Translates English movies, videos, and speeches into Hindi subtitle tracks.',
     ),
     TranslationPackInfo(
@@ -131,7 +131,7 @@ class TranslationPackInfo extends Equatable {
       totalSizeBytes: 76000000, // ~76 MB
       encoderUrl: 'https://huggingface.co/Xenova/opus-mt-en-es/resolve/main/onnx/encoder_model_quantized.onnx',
       decoderUrl: 'https://huggingface.co/Xenova/opus-mt-en-es/resolve/main/onnx/decoder_model_quantized.onnx',
-      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-en-es/raw/main/tokenizer.json',
+      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-en-es/resolve/main/tokenizer.json',
       description: 'Translates English dialogue into natural Spanish subtitle tracks.',
     ),
     TranslationPackInfo(
@@ -144,7 +144,7 @@ class TranslationPackInfo extends Equatable {
       totalSizeBytes: 77000000, // ~77 MB
       encoderUrl: 'https://huggingface.co/Xenova/opus-mt-en-fr/resolve/main/onnx/encoder_model_quantized.onnx',
       decoderUrl: 'https://huggingface.co/Xenova/opus-mt-en-fr/resolve/main/onnx/decoder_model_quantized.onnx',
-      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-en-fr/raw/main/tokenizer.json',
+      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-en-fr/resolve/main/tokenizer.json',
       description: 'Translates English dialogue into idiomatic French subtitles.',
     ),
     TranslationPackInfo(
@@ -157,7 +157,7 @@ class TranslationPackInfo extends Equatable {
       totalSizeBytes: 78000000, // ~78 MB
       encoderUrl: 'https://huggingface.co/Xenova/opus-mt-en-de/resolve/main/onnx/encoder_model_quantized.onnx',
       decoderUrl: 'https://huggingface.co/Xenova/opus-mt-en-de/resolve/main/onnx/decoder_model_quantized.onnx',
-      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-en-de/raw/main/tokenizer.json',
+      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-en-de/resolve/main/tokenizer.json',
       description: 'Translates English dialogue into accurate German subtitles.',
     ),
     TranslationPackInfo(
@@ -170,7 +170,7 @@ class TranslationPackInfo extends Equatable {
       totalSizeBytes: 78000000, // ~78 MB
       encoderUrl: 'https://huggingface.co/Xenova/opus-mt-en-jap/resolve/main/onnx/encoder_model_quantized.onnx',
       decoderUrl: 'https://huggingface.co/Xenova/opus-mt-en-jap/resolve/main/onnx/decoder_model_quantized.onnx',
-      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-en-jap/raw/main/tokenizer.json',
+      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-en-jap/resolve/main/tokenizer.json',
       description: 'Translates English dialogue into natural Japanese subtitles.',
     ),
     TranslationPackInfo(
@@ -183,7 +183,7 @@ class TranslationPackInfo extends Equatable {
       totalSizeBytes: 77000000, // ~77 MB
       encoderUrl: 'https://huggingface.co/Xenova/opus-mt-zh-en/resolve/main/onnx/encoder_model_quantized.onnx',
       decoderUrl: 'https://huggingface.co/Xenova/opus-mt-zh-en/resolve/main/onnx/decoder_model_quantized.onnx',
-      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-zh-en/raw/main/tokenizer.json',
+      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-zh-en/resolve/main/tokenizer.json',
       description: 'Translates Chinese dialogue and subtitles to English using offline Marian neural inference.',
     ),
     TranslationPackInfo(
@@ -196,7 +196,7 @@ class TranslationPackInfo extends Equatable {
       totalSizeBytes: 78000000, // ~78 MB
       encoderUrl: 'https://huggingface.co/Xenova/opus-mt-en-zh/resolve/main/onnx/encoder_model_quantized.onnx',
       decoderUrl: 'https://huggingface.co/Xenova/opus-mt-en-zh/resolve/main/onnx/decoder_model_quantized.onnx',
-      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-en-zh/raw/main/tokenizer.json',
+      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-en-zh/resolve/main/tokenizer.json',
       description: 'Translates English dialogue into Simplified Chinese subtitle tracks.',
     ),
     TranslationPackInfo(
@@ -209,21 +209,21 @@ class TranslationPackInfo extends Equatable {
       totalSizeBytes: 76000000, // ~76 MB
       encoderUrl: 'https://huggingface.co/Xenova/opus-mt-fr-en/resolve/main/onnx/encoder_model_quantized.onnx',
       decoderUrl: 'https://huggingface.co/Xenova/opus-mt-fr-en/resolve/main/onnx/decoder_model_quantized.onnx',
-      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-fr-en/raw/main/tokenizer.json',
+      tokenizerUrl: 'https://huggingface.co/Xenova/opus-mt-fr-en/resolve/main/tokenizer.json',
       description: 'Translates French audio transcripts and dialogue into natural English subtitles.',
     ),
     TranslationPackInfo(
       id: 'nllb-200-600m',
-      sourceLang: 'ta',
-      targetLang: 'en',
-      displayName: 'Tamil / Multilingual to English (NLLB)',
+      sourceLang: 'multi',
+      targetLang: 'multi',
+      displayName: 'NLLB-200 Multilingual (200 Languages incl. En↔Ta)',
       provider: 'Meta AI / Xenova (ONNX Runtime)',
       modelType: 'ONNX INT8 Quantized (NLLB-200 Distilled 600M)',
-      totalSizeBytes: 310000000, // ~310 MB
+      totalSizeBytes: 906984762, // ~865 MB (encoder 400 MB + decoder 449 MB + tokenizer 16.5 MB)
       encoderUrl: 'https://huggingface.co/Xenova/nllb-200-distilled-600M/resolve/main/onnx/encoder_model_quantized.onnx',
-      decoderUrl: 'https://huggingface.co/Xenova/nllb-200-distilled-600M/resolve/main/onnx/decoder_model_merged_quantized.onnx',
-      tokenizerUrl: 'https://huggingface.co/Xenova/nllb-200-distilled-600M/raw/main/tokenizer.json',
-      description: 'Dedicated pairwise OPUS-MT ONNX model is not published upstream on Hugging Face. Tamil neural translation is available via the NLLB-200 Multilingual model.',
+      decoderUrl: 'https://huggingface.co/Xenova/nllb-200-distilled-600M/resolve/main/onnx/decoder_model_quantized.onnx',
+      tokenizerUrl: 'https://huggingface.co/Xenova/nllb-200-distilled-600M/resolve/main/tokenizer.json',
+      description: 'Supports 200 languages offline including English↔Tamil, Hindi, Telugu, Malayalam, Kannada, Bengali, Marathi, Gujarati, Punjabi, Urdu, French, German, Spanish, Arabic, Japanese, Korean, and Chinese.',
     ),
   ];
 

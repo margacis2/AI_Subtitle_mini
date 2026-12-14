@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../data/database/app_database.dart';
 import '../../domain/entities/whisper_model_info.dart';
 import '../bindings/rust_scheduler_ffi.dart';
+import '../storage/segmented_downloader.dart';
 
 class WhisperModelManager {
   static final WhisperModelManager _instance = WhisperModelManager._internal();
@@ -12,7 +13,6 @@ class WhisperModelManager {
   WhisperModelManager._internal();
 
   final AppDatabase _db = AppDatabase();
-  final Dio _dio = Dio();
 
   Future<Directory> getModelsDirectory({String? customDirectory}) async {
     if (customDirectory != null && customDirectory.isNotEmpty) {
@@ -65,86 +65,38 @@ class WhisperModelManager {
     return total;
   }
 
-  /// Downloads a Whisper model with HTTP Range resumption and Rust SHA-256 verification.
+  /// Downloads a Whisper model with segmented HTTP Range parallelism and Rust SHA-256 verification.
   Future<void> downloadModel({
     required WhisperModelInfo model,
     required void Function(double progress, String status) onProgress,
+    void Function(DownloadProgressStats stats)? onStats,
     CancelToken? cancelToken,
     String? customDirectory,
   }) async {
     final modelsDir = await getModelsDirectory(customDirectory: customDirectory);
     final targetFile = File(p.join(modelsDir.path, model.fileName));
-    final tempFile = File(p.join(modelsDir.path, '${model.fileName}.download'));
-
-    int existingBytes = 0;
-    if (await tempFile.exists()) {
-      existingBytes = await tempFile.length();
-      if (existingBytes >= model.sizeBytes) {
-        existingBytes = 0;
-        await tempFile.delete();
-      }
-    }
-
-    onProgress(0.01, existingBytes > 0 ? 'Resuming download from ${(existingBytes / (1024 * 1024)).toStringAsFixed(1)} MB...' : 'Connecting to Hugging Face...');
+    final stagingPath = p.join(modelsDir.path, '${model.fileName}.staged');
+    final token = cancelToken ?? CancelToken();
 
     try {
-      final headers = <String, dynamic>{};
-      if (existingBytes > 0) {
-        headers['Range'] = 'bytes=$existingBytes-';
-      }
-
-      final response = await _dio.get<ResponseBody>(
-        model.downloadUrl,
-        cancelToken: cancelToken,
-        options: Options(
-          responseType: ResponseType.stream,
-          headers: headers,
-          followRedirects: true,
-          validateStatus: (status) => status != null && status >= 200 && status < 400,
-        ),
+      await SegmentedDownloader.downloadFile(
+        url: model.downloadUrl,
+        destPath: stagingPath,
+        cancelToken: token,
+        fallbackTotalBytes: model.sizeBytes,
+        maxSegments: 3,
+        onProgress: (stats) {
+          onStats?.call(stats);
+          final mbRec = (stats.downloadedBytes / (1024 * 1024)).toStringAsFixed(1);
+          final mbTot = (stats.totalBytes / (1024 * 1024)).toStringAsFixed(1);
+          onProgress(
+            stats.fraction * 0.94,
+            'Downloading ${model.displayName} ($mbRec / $mbTot MB)...',
+          );
+        },
       );
 
-      final isPartial = response.statusCode == 206 && existingBytes > 0;
-      if (!isPartial && await tempFile.exists()) {
-        existingBytes = 0;
-        await tempFile.delete();
-      }
-
-      final contentLenHeader = response.headers.value('content-length');
-      final remainingLen = contentLenHeader != null ? int.tryParse(contentLenHeader) ?? 0 : 0;
-      final totalBytes = isPartial
-          ? (existingBytes + remainingLen)
-          : (remainingLen > 0 ? remainingLen : model.sizeBytes);
-
-      final sink = tempFile.openWrite(mode: isPartial ? FileMode.append : FileMode.write);
-      int received = existingBytes;
-      int lastNotifyMs = 0;
-
-      try {
-        await for (final chunk in response.data!.stream) {
-          if (cancelToken?.isCancelled == true) {
-            throw DioException.requestCancelled(
-              requestOptions: response.requestOptions,
-              reason: 'Cancelled by user',
-            );
-          }
-          sink.add(chunk);
-          received += chunk.length;
-
-          final now = DateTime.now().millisecondsSinceEpoch;
-          if (now - lastNotifyMs >= 120) {
-            lastNotifyMs = now;
-            final frac = totalBytes > 0 ? (received / totalBytes).clamp(0.0, 1.0) : 0.0;
-            final mbRec = (received / (1024 * 1024)).toStringAsFixed(1);
-            final mbTot = (totalBytes / (1024 * 1024)).toStringAsFixed(1);
-            onProgress(frac * 0.94, 'Downloading ${model.displayName} ($mbRec / $mbTot MB)...');
-          }
-        }
-        await sink.flush();
-      } finally {
-        await sink.close();
-      }
-
+      final tempFile = File(stagingPath);
       final downloadedBytes = await tempFile.length();
       if (downloadedBytes < 1024 * 1024) {
         throw Exception('Downloaded file is invalid or too small ($downloadedBytes bytes).');
@@ -165,7 +117,6 @@ class WhisperModelManager {
       if (model.sha256 != null && model.sha256!.isNotEmpty) {
         final ok = await RustSchedulerFfi().verifyFileSha256(tempFile.path, model.sha256!);
         if (!ok) {
-          // Delete corrupt partial file so user doesn't resume bad bytes
           if (await tempFile.exists()) await tempFile.delete();
           throw Exception('SHA-256 verification failed for ${model.displayName}. Corrupt download rejected.');
         }
