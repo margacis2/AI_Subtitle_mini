@@ -79,7 +79,11 @@ Download the matching APK from the [GitHub Releases](https://github.com/margacis
 - `app-armeabi-v7a-release.apk` (32-bit ARM devices)
 - `app-x86_64-release.apk` (Emulators / x86_64 devices)
 
-> **Upgrading from v1.x**: If you encounter `INSTALL_FAILED_UPDATE_INCOMPATIBLE` when installing over an older v1.x debug-signed APK, uninstall the previous `1.x` build once after exporting your `.srt` files, then install `v2.0.0`.
+> **Upgrading from v1.x (Important)**: If you encounter **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`** or **"App not installed as package conflicts with an existing package"** when installing `v2.0.0` over a previous `v1.x` build, export any `.srt` files you need, uninstall the previous version once, and then install `v2.0.0`:
+>
+> **`adb uninstall com.aisubtitle.ai_subtitle_studio`**
+>
+> *(Or uninstall the existing **AI Subtitle Mini** app from your phone's Settings before opening the `v2.0.0` APK.)*
 
 ### Build from Source
 ```bash
