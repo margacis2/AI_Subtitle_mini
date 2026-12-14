@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../../app/theme/app_tokens.dart';
+import '../../../../core/utils/app_haptics.dart';
 import '../../../../core/utilities/timestamp_utils.dart';
 import '../../../../domain/entities/subtitle_cue.dart';
 import '../../../../domain/entities/subtitle_style.dart';
@@ -82,6 +83,7 @@ class _StudioVideoPlayerState extends State<StudioVideoPlayer> {
   Future<void> _seekBy(int deltaMs) async {
     final ctrl = widget.controller;
     if (ctrl == null || !ctrl.value.isInitialized) return;
+    AppHaptics.selection();
     final total = ctrl.value.duration.inMilliseconds;
     final target = (ctrl.value.position.inMilliseconds + deltaMs).clamp(0, total);
     await ctrl.seekTo(Duration(milliseconds: target));
@@ -91,6 +93,7 @@ class _StudioVideoPlayerState extends State<StudioVideoPlayer> {
   Future<void> _togglePlayPause() async {
     final ctrl = widget.controller;
     if (ctrl == null || !ctrl.value.isInitialized) return;
+    AppHaptics.light();
     if (ctrl.value.isPlaying) {
       await ctrl.pause();
     } else {
@@ -103,6 +106,7 @@ class _StudioVideoPlayerState extends State<StudioVideoPlayer> {
   Future<void> _toggleMute() async {
     final ctrl = widget.controller;
     if (ctrl == null || !ctrl.value.isInitialized) return;
+    AppHaptics.selection();
     _isMuted = !_isMuted;
     await ctrl.setVolume(_isMuted ? 0.0 : 1.0);
     if (mounted) setState(() {});
@@ -383,8 +387,10 @@ class _StudioVideoPlayerState extends State<StudioVideoPlayer> {
                                 color: _showSubtitles ? Colors.white : Colors.white54,
                               ),
                               tooltip: _showSubtitles ? 'Hide Subtitles' : 'Show Subtitles',
-                              onPressed: () =>
-                                  setState(() => _showSubtitles = !_showSubtitles),
+                              onPressed: () {
+                                AppHaptics.selection();
+                                setState(() => _showSubtitles = !_showSubtitles);
+                              },
                             ),
                             IconButton(
                               iconSize: 18,
@@ -403,6 +409,7 @@ class _StudioVideoPlayerState extends State<StudioVideoPlayer> {
                             PopupMenuButton<double>(
                               tooltip: 'Playback Speed',
                               onSelected: (speed) {
+                                AppHaptics.selection();
                                 setState(() => _playbackSpeed = speed);
                                 ctrl.setPlaybackSpeed(speed);
                               },

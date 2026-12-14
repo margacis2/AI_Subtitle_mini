@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../app/theme/liquid_glass_chrome.dart';
 import '../../../domain/entities/processing_job.dart';
 import '../../providers.dart';
 import 'job_details_sheet.dart';
@@ -25,7 +26,7 @@ class _BatchQueueScreenState extends ConsumerState<BatchQueueScreen> {
     final thermalLabel = diagAsync.maybeWhen(data: (d) => d.thermalStatusLabel, orElse: () => '');
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: StudioAppBar(
         title: Text(_selectionMode ? '${_selectedIds.length} Selected' : 'Batch Processing Queue'),
         actions: [
           if (_selectionMode) ...[

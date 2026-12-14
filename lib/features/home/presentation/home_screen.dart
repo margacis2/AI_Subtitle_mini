@@ -5,6 +5,9 @@ import 'package:intl/intl.dart';
 
 import '../../../app/shell/main_shell.dart';
 import '../../../app/theme/app_tokens.dart';
+import '../../../app/theme/liquid_glass_chrome.dart';
+import '../../../core/services/app_update_service.dart';
+import '../../../core/utils/app_haptics.dart';
 import '../../../domain/entities/processing_job.dart';
 import '../../../domain/entities/project.dart';
 import '../../providers.dart';
@@ -46,7 +49,7 @@ class _HomeOverviewTab extends ConsumerWidget {
         isDark ? AppTokens.darkSurfaceElevated : AppTokens.lightSurfaceElevated;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: StudioAppBar(
         titleSpacing: AppTokens.space16,
         title: Row(
           children: [
@@ -73,7 +76,7 @@ class _HomeOverviewTab extends ConsumerWidget {
                 borderRadius: BorderRadius.circular(6),
               ),
               child: const Text(
-                '2.0',
+                AppUpdateService.currentVersion,
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
@@ -128,7 +131,10 @@ class _HomeOverviewTab extends ConsumerWidget {
                         Expanded(
                           flex: 3,
                           child: FilledButton.icon(
-                            onPressed: () => onSwitchTab(2),
+                            onPressed: () {
+                              AppHaptics.light();
+                              onSwitchTab(2);
+                            },
                             icon: const Icon(Icons.mic_rounded, size: 18),
                             label: const Text('New Transcription'),
                           ),

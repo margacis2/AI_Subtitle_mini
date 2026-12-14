@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/theme/liquid_glass_chrome.dart';
 import '../../../domain/entities/translation_pack_info.dart';
 import '../../../domain/services/translation_pack_manager.dart';
 import '../../providers.dart';
@@ -79,8 +80,8 @@ class _LanguagePacksScreenState extends ConsumerState<LanguagePacksScreen> {
     final packsAsync = ref.watch(languagePacksProvider);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Offline Neural Language Packs'),
+      appBar: const StudioAppBar(
+        title: Text('Offline Neural Language Packs'),
       ),
       body: packsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),

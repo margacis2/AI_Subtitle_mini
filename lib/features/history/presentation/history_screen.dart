@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import '../../../app/theme/liquid_glass_chrome.dart';
 import '../../../domain/entities/processing_job.dart';
 import '../../providers.dart';
 
@@ -17,9 +18,9 @@ class HistoryScreen extends ConsumerWidget {
     return DefaultTabController(
       length: 2,
       child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Processing History & Benchmarks'),
-          bottom: const TabBar(
+        appBar: const StudioAppBar(
+          title: Text('Processing History & Benchmarks'),
+          bottom: TabBar(
             tabs: [
               Tab(text: 'Job History'),
               Tab(text: 'Measured Benchmarks'),

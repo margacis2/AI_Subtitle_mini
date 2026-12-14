@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../app/theme/liquid_glass_chrome.dart';
 import '../../../core/platform/device_info_service.dart';
 import '../../../domain/entities/whisper_model_info.dart';
 import '../../../native/whisper/model_download_manager.dart';
@@ -100,7 +101,7 @@ class _ModelLibraryScreenState extends ConsumerState<ModelLibraryScreen> {
     final modelsBytes = diagAsync.maybeWhen(data: (d) => d.whisperModelsBytes, orElse: () => 0);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: StudioAppBar(
         title: const Text('AI Speech Models'),
         actions: [
           TextButton.icon(

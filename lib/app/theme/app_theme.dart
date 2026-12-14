@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'app_tokens.dart';
+import 'liquid_glass_chrome.dart';
 
 class AppTheme {
   AppTheme._();
@@ -247,6 +249,118 @@ class AppTheme {
           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
       ),
+      extensions: const [LiquidGlassThemeConfig(enabled: false, isAmoled: true)],
+    );
+  }
+
+  /// Resolves the active [ThemeData] applying Apple Liquid Glass surfaces
+  /// globally across every screen, card, app bar, sheet, and dialog when
+  /// [useLiquidGlass] is true.
+  static ThemeData themeFor({
+    required bool isDark,
+    required bool isAmoled,
+    required bool useLiquidGlass,
+  }) {
+    final base = !isDark
+        ? lightTheme
+        : (isAmoled ? amoledDarkTheme : darkTheme);
+
+    if (!useLiquidGlass) {
+      return base.copyWith(
+        extensions: [
+          LiquidGlassThemeConfig(enabled: false, isAmoled: isAmoled),
+        ],
+      );
+    }
+
+    final cardFill = isDark
+        ? (isAmoled
+            ? Colors.white.withValues(alpha: 0.065)
+            : Colors.white.withValues(alpha: 0.09))
+        : Colors.white.withValues(alpha: 0.62);
+    final rimColor = isDark
+        ? Colors.white.withValues(alpha: isAmoled ? 0.16 : 0.22)
+        : Colors.white.withValues(alpha: 0.90);
+    final sheetFill = isDark
+        ? (isAmoled ? const Color(0xEA0B0D14) : const Color(0xE8131A2C))
+        : const Color(0xECFFFFFF);
+    final inputFill = isDark
+        ? Colors.white.withValues(alpha: 0.07)
+        : Colors.white.withValues(alpha: 0.68);
+
+    return base.copyWith(
+      scaffoldBackgroundColor: Colors.transparent,
+      appBarTheme: base.appBarTheme.copyWith(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+      ),
+      cardTheme: CardThemeData(
+        color: cardFill,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: rimColor, width: 1.0),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: sheetFill,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(color: rimColor, width: 1.0),
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: sheetFill,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          side: BorderSide(color: rimColor, width: 0.9),
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: sheetFill,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: rimColor, width: 0.9),
+        ),
+      ),
+      navigationBarTheme: base.navigationBarTheme.copyWith(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+      ),
+      inputDecorationTheme: base.inputDecorationTheme.copyWith(
+        fillColor: inputFill,
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+          borderSide: BorderSide(color: rimColor, width: 1.0),
+        ),
+      ),
+      chipTheme: base.chipTheme.copyWith(
+        backgroundColor: cardFill,
+        side: BorderSide(color: rimColor, width: 0.9),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(999),
+        ),
+      ),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: GlassPageTransitionsBuilder(),
+          TargetPlatform.iOS: GlassPageTransitionsBuilder(),
+          TargetPlatform.windows: GlassPageTransitionsBuilder(),
+          TargetPlatform.linux: GlassPageTransitionsBuilder(),
+          TargetPlatform.macOS: GlassPageTransitionsBuilder(),
+        },
+      ),
+      extensions: [
+        LiquidGlassThemeConfig(enabled: true, isAmoled: isAmoled),
+      ],
     );
   }
 }

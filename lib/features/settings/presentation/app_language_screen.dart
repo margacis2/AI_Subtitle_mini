@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/theme/app_tokens.dart';
+import '../../../app/theme/liquid_glass_chrome.dart';
 import '../../providers.dart';
 
 class AppLanguageOption {
@@ -48,19 +49,22 @@ class AppLanguageScreen extends ConsumerWidget {
       orElse: () => appLanguageOptions.first,
     );
 
+    final glassOn = LiquidGlassThemeConfig.isActive(context);
     return Scaffold(
-      appBar: isOnboarding ? null : AppBar(title: const Text('App Language & Style')),
+      appBar: isOnboarding ? null : const StudioAppBar(title: Text('App Language & Style')),
       body: SafeArea(
         child: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: isDark
-                  ? [const Color(0xFF0A1020), const Color(0xFF0E172A), const Color(0xFF090D16)]
-                  : [const Color(0xFFEEF2FF), const Color(0xFFF8FAFC), const Color(0xFFE0F2FE)],
-            ),
-          ),
+          decoration: glassOn
+              ? null
+              : BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: isDark
+                        ? [const Color(0xFF0A1020), const Color(0xFF0E172A), const Color(0xFF090D16)]
+                        : [const Color(0xFFEEF2FF), const Color(0xFFF8FAFC), const Color(0xFFE0F2FE)],
+                  ),
+                ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
