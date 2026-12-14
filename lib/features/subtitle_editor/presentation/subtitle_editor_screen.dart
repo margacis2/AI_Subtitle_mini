@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:video_player/video_player.dart';
+import 'widgets/studio_video_player.dart';
 
 import '../../../core/utilities/timestamp_utils.dart';
 import '../../../data/database/app_database.dart';
@@ -13,10 +14,13 @@ import '../../../domain/entities/project.dart';
 import '../../../domain/entities/subtitle_cue.dart';
 import '../../../domain/entities/subtitle_style.dart';
 import '../../../domain/services/background_translation_service.dart';
+import '../../../domain/services/free_online_translation_service.dart';
 import '../../../domain/services/job_scheduler.dart';
+import '../../../domain/services/language_catalogue_service.dart';
 import '../../../domain/services/subtitle_export_service.dart';
 import '../../../domain/services/translation_pack_manager.dart';
 import '../../providers.dart';
+import '../../shared/widgets/language_picker_sheet.dart';
 
 class SubtitleEditorScreen extends ConsumerStatefulWidget {
   final String projectId;
@@ -41,9 +45,10 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
   bool _isLoading = true;
 
   VideoPlayerController? _videoController;
+  bool _isVideoInitializing = false;
+  String? _videoErrorMessage;
   SubtitleStyle _style = const SubtitleStyle();
   final ValueNotifier<int> _playheadMs = ValueNotifier<int>(0);
-  double _playbackSpeed = 1.0;
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _cueScrollController = ScrollController();
@@ -94,7 +99,7 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
       _cues = List.from(widget.initialCues!);
       _project = widget.initialProject;
       _isLoading = false;
-      if (_project?.mediaPath != null && File(_project!.mediaPath!).existsSync()) {
+      if (_project?.mediaPath != null && _project!.mediaPath!.isNotEmpty) {
         _initVideoPlayer(_project!.mediaPath!);
       }
     } else {
@@ -132,19 +137,70 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
       });
     }
 
-    if (p?.mediaPath != null && File(p!.mediaPath!).existsSync()) {
+    if (p?.mediaPath != null && p!.mediaPath!.isNotEmpty) {
       _initVideoPlayer(p.mediaPath!);
     }
   }
 
-  void _initVideoPlayer(String path) {
-    _videoController = VideoPlayerController.file(File(path))
-      ..initialize().then((_) {
-        if (mounted) {
-          setState(() {});
-          _videoController?.addListener(_onVideoTick);
-        }
+  Future<void> _initVideoPlayer(String path) async {
+    final old = _videoController;
+    _videoController = null;
+    old?.removeListener(_onVideoTick);
+    await old?.dispose();
+
+    final isContentUri = path.startsWith('content://');
+    if (!isContentUri && !File(path).existsSync()) {
+      if (mounted) {
+        setState(() {
+          _isVideoInitializing = false;
+          _videoErrorMessage = 'Media file not found at path';
+        });
+      }
+      return;
+    }
+
+    if (mounted) {
+      setState(() {
+        _isVideoInitializing = true;
+        _videoErrorMessage = null;
       });
+    }
+
+    final controller = isContentUri
+        ? VideoPlayerController.contentUri(Uri.parse(path))
+        : VideoPlayerController.file(File(path));
+
+    try {
+      await controller.initialize();
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+      controller.addListener(_onVideoTick);
+      setState(() {
+        _videoController = controller;
+        _isVideoInitializing = false;
+        _videoErrorMessage = null;
+      });
+    } catch (e) {
+      await controller.dispose();
+      if (mounted) {
+        setState(() {
+          _isVideoInitializing = false;
+          _videoErrorMessage = 'Playback error: $e';
+        });
+      }
+    }
+  }
+
+  void _toggleFullscreen() {
+    final next = !_isFullscreen;
+    setState(() => _isFullscreen = next);
+    if (next) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
   }
 
   void _onVideoTick() {
@@ -668,6 +724,9 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
 
   @override
   void dispose() {
+    if (_isFullscreen) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
     _cuesSub?.cancel();
     _jobSub?.cancel();
     _videoController?.removeListener(_onVideoTick);
@@ -684,21 +743,13 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
 
     if (!mounted) return;
 
-    if (installedPacks.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('No neural language packs installed. Please download one from Language Packs first.'),
-          action: SnackBarAction(
-            label: 'Install',
-            onPressed: () => context.push('/language-packs'),
-          ),
-        ),
-      );
-      return;
-    }
-
-    String selectedPackId = installedPacks.first.id;
+    bool useOnlineFree = installedPacks.isEmpty;
+    String selectedPackId = installedPacks.isNotEmpty ? installedPacks.first.id : '';
+    String onlineTargetCode = _project?.targetLanguage?.isNotEmpty == true
+        ? _project!.targetLanguage!
+        : 'ta';
     bool isTranslating = false;
+    bool cancelled = false;
     double progress = 0.0;
     String status = '';
     BackgroundTranslationHandle? handle;
@@ -709,7 +760,13 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setSheetState) {
-          final pack = installedPacks.firstWhere((p) => p.id == selectedPackId, orElse: () => installedPacks.first);
+          final langSvc = LanguageCatalogueService();
+          final targetEntry = langSvc.findByCode(onlineTargetCode) ??
+              const LanguageEntry(code: 'ta', name: 'Tamil', nativeName: 'தமிழ்');
+          final pack = installedPacks.isNotEmpty
+              ? installedPacks.firstWhere((p) => p.id == selectedPackId, orElse: () => installedPacks.first)
+              : null;
+
           return Padding(
             padding: EdgeInsets.only(
               bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
@@ -724,24 +781,80 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text('Translate Cues with Neural Engine', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+                    Text(
+                      'Translate Subtitles',
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+                    ),
                     IconButton(
                       icon: const Icon(Icons.close),
                       onPressed: isTranslating ? null : () => Navigator.pop(ctx),
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                Text('Select Target Language Pack:', style: Theme.of(context).textTheme.bodyMedium),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: selectedPackId,
-                  decoration: const InputDecoration(border: OutlineInputBorder(), contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
-                  items: installedPacks.map((p) => DropdownMenuItem(value: p.id, child: Text(p.displayName))).toList(),
-                  onChanged: isTranslating ? null : (val) {
-                    if (val != null) setSheetState(() => selectedPackId = val);
-                  },
+                const SizedBox(height: 10),
+                SegmentedButton<bool>(
+                  segments: [
+                    const ButtonSegment(
+                      value: true,
+                      icon: Icon(Icons.public_rounded, size: 16),
+                      label: Text('Free Online'),
+                    ),
+                    ButtonSegment(
+                      value: false,
+                      enabled: installedPacks.isNotEmpty,
+                      icon: const Icon(Icons.offline_bolt_outlined, size: 16),
+                      label: Text(installedPacks.isEmpty ? 'Offline (0)' : 'Offline Pack'),
+                    ),
+                  ],
+                  selected: {useOnlineFree},
+                  onSelectionChanged: isTranslating
+                      ? null
+                      : (s) => setSheetState(() => useOnlineFree = s.first),
                 ),
+                const SizedBox(height: 14),
+                if (useOnlineFree) ...[
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: Theme.of(context).dividerColor),
+                    ),
+                    leading: const Icon(Icons.translate_rounded),
+                    title: const Text('Target Language'),
+                    subtitle: Text('${targetEntry.name} (${targetEntry.nativeName})'),
+                    trailing: const Icon(Icons.expand_more_rounded),
+                    onTap: isTranslating
+                        ? null
+                        : () async {
+                            final picked = await showLanguagePickerSheet(
+                              context: context,
+                              title: 'Select Target Language',
+                              languages: langSvc.getTranslationLanguages(),
+                              selectedCode: onlineTargetCode,
+                            );
+                            if (picked != null && picked.code.isNotEmpty) {
+                              setSheetState(() => onlineTargetCode = picked.code);
+                            }
+                          },
+                  ),
+                ] else if (pack != null) ...[
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedPackId,
+                    decoration: const InputDecoration(
+                      labelText: 'Installed Offline Pack',
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                    items: installedPacks
+                        .map((p) => DropdownMenuItem(value: p.id, child: Text(p.displayName)))
+                        .toList(),
+                    onChanged: isTranslating
+                        ? null
+                        : (val) {
+                            if (val != null) setSheetState(() => selectedPackId = val);
+                          },
+                  ),
+                ],
                 const SizedBox(height: 16),
                 if (isTranslating) ...[
                   LinearProgressIndicator(value: progress > 0 ? progress : null),
@@ -750,6 +863,7 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
                   const SizedBox(height: 12),
                   OutlinedButton.icon(
                     onPressed: () {
+                      cancelled = true;
                       handle?.cancel();
                       setSheetState(() => isTranslating = false);
                     },
@@ -761,50 +875,102 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
                     width: double.infinity,
                     child: FilledButton.icon(
                       icon: const Icon(Icons.translate_rounded),
-                      label: Text('Translate ${_cues.length} Cues (${pack.targetLang.toUpperCase()})'),
-                      onPressed: _cues.isEmpty ? null : () {
-                        setSheetState(() {
-                          isTranslating = true;
-                          progress = 0.0;
-                          status = 'Starting background neural translation...';
-                        });
-
-                        final h = BackgroundTranslationService.translateCues(
-                          cues: _cues,
-                          sourceLang: pack.sourceLang,
-                          targetLang: pack.targetLang,
-                          packLocalPath: pack.localPath!,
-                        );
-                        handle = h;
-
-                        h.stream.listen((event) {
-                          if (event is TranslationProgressEvent) {
-                            setSheetState(() {
-                              progress = event.totalCues > 0 ? event.completedCues / event.totalCues : 0.0;
-                              status = 'Translated ${event.completedCues}/${event.totalCues} cues...';
-                            });
-                          } else if (event is TranslationFinishedEvent) {
-                            if (mounted) {
-                              setState(() {
-                                _cues = event.cues;
+                      label: Text(
+                        useOnlineFree
+                            ? 'Translate ${_cues.length} Cues Online (${onlineTargetCode.toUpperCase()})'
+                            : 'Translate ${_cues.length} Cues (${pack!.targetLang.toUpperCase()})',
+                      ),
+                      onPressed: _cues.isEmpty
+                          ? null
+                          : () async {
+                              cancelled = false;
+                              setSheetState(() {
+                                isTranslating = true;
+                                progress = 0.0;
+                                status = useOnlineFree
+                                    ? 'Connecting to free online translator...'
+                                    : 'Starting background neural translation...';
                               });
-                              _saveCues(record: true);
-                              Navigator.pop(ctx);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('Successfully translated ${event.successCount} cues to ${pack.targetLang.toUpperCase()}!'),
-                                  backgroundColor: const Color(0xFF10B981),
-                                ),
-                              );
-                            }
-                          } else if (event is TranslationErrorEvent) {
-                            setSheetState(() {
-                              isTranslating = false;
-                              status = 'Error: ${event.error}';
-                            });
-                          }
-                        });
-                      },
+
+                              if (useOnlineFree) {
+                                try {
+                                  final srcLang = _project?.sourceLanguage ?? 'auto';
+                                  final translated = await FreeOnlineTranslationService().translateCues(
+                                    cues: _cues,
+                                    sourceLang: srcLang,
+                                    targetLang: onlineTargetCode,
+                                    outputMode: _project?.outputMode ?? SubtitleOutputMode.translatedOnly,
+                                    isCancelled: () => cancelled,
+                                    onProgress: (p, s) {
+                                      if (ctx.mounted) {
+                                        setSheetState(() {
+                                          progress = p;
+                                          status = s;
+                                        });
+                                      }
+                                    },
+                                  );
+                                  if (mounted && !cancelled) {
+                                    setState(() => _cues = translated);
+                                    _saveCues(record: true);
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Translated ${translated.length} cues to ${onlineTargetCode.toUpperCase()}!',
+                                        ),
+                                        backgroundColor: const Color(0xFF10B981),
+                                      ),
+                                    );
+                                  }
+                                } catch (e) {
+                                  if (ctx.mounted) {
+                                    setSheetState(() {
+                                      isTranslating = false;
+                                      status = 'Error: $e';
+                                    });
+                                  }
+                                }
+                              } else if (pack != null) {
+                                final h = BackgroundTranslationService.translateCues(
+                                  cues: _cues,
+                                  sourceLang: pack.sourceLang,
+                                  targetLang: pack.targetLang,
+                                  packLocalPath: pack.localPath!,
+                                );
+                                handle = h;
+
+                                h.stream.listen((event) {
+                                  if (event is TranslationProgressEvent) {
+                                    setSheetState(() {
+                                      progress = event.totalCues > 0 ? event.completedCues / event.totalCues : 0.0;
+                                      status = 'Translated ${event.completedCues}/${event.totalCues} cues...';
+                                    });
+                                  } else if (event is TranslationFinishedEvent) {
+                                    if (mounted) {
+                                      setState(() {
+                                        _cues = event.cues;
+                                      });
+                                      _saveCues(record: true);
+                                      Navigator.pop(ctx);
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Successfully translated ${event.successCount} cues to ${pack.targetLang.toUpperCase()}!',
+                                          ),
+                                          backgroundColor: const Color(0xFF10B981),
+                                        ),
+                                      );
+                                    }
+                                  } else if (event is TranslationErrorEvent) {
+                                    setSheetState(() {
+                                      isTranslating = false;
+                                      status = 'Error: ${event.error}';
+                                    });
+                                  }
+                                });
+                              }
+                            },
                     ),
                   ),
                 ],
@@ -947,173 +1113,21 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
 
   // --- VIDEO PLAYER PREVIEW WIDGET ---
   Widget _buildVideoPreview(BoxConstraints constraints, {required bool isLandscape}) {
-    if (_videoController == null || !_videoController!.value.isInitialized) {
-      return Container(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.movie_outlined, size: 48, color: Colors.white54),
-            const SizedBox(height: 12),
-            Text(
-              _project?.mediaPath != null ? 'Initializing media player...' : 'No media attached to project',
-              style: const TextStyle(color: Colors.white70),
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ),
-      );
-    }
-
-    final rawAspectRatio = _videoController!.value.aspectRatio;
-    final aspectRatio = (rawAspectRatio > 0) ? rawAspectRatio : (16 / 9);
-
-    return AspectRatio(
-      aspectRatio: aspectRatio,
-      child: Stack(
-        fit: StackFit.expand,
-        alignment: Alignment.bottomCenter,
-        children: [
-          VideoPlayer(_videoController!),
-
-          // Live Subtitle Overlay (scoped rebuild via ValueListenableBuilder)
-          ValueListenableBuilder<int>(
-            valueListenable: _playheadMs,
-            builder: (context, posMs, _) {
-              final activeCue = _activeCueAt(posMs);
-              if (activeCue == null) return const SizedBox.shrink();
-              return Align(
-                alignment: _style.alignment.alignment,
-                child: Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: _style.backgroundColor,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    activeCue.text,
-                    textAlign: _style.alignment.textAlign,
-                    style: TextStyle(
-                      fontFamily: _style.fontFamily,
-                      fontSize: isLandscape ? (_style.fontSize * 1.1) : _style.fontSize,
-                      fontWeight: _style.isBold ? FontWeight.bold : FontWeight.normal,
-                      fontStyle: _style.isItalic ? FontStyle.italic : FontStyle.normal,
-                      color: _style.textColor,
-                      shadows: [
-                        Shadow(
-                          color: _style.outlineColor,
-                          blurRadius: _style.outlineWidth * 2,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-
-          // Video Playback Controls Bar
-          Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            child: Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Colors.transparent, Colors.black87],
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                ),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              child: ValueListenableBuilder<int>(
-                valueListenable: _playheadMs,
-                builder: (context, posMs, _) {
-                  final totalMs = _videoController!.value.duration.inMilliseconds.toDouble();
-                  return Row(
-                    children: [
-                      IconButton(
-                        iconSize: 22,
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(
-                          _videoController!.value.isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill,
-                          color: Colors.white,
-                        ),
-                        onPressed: () {
-                          setState(() {
-                            if (_videoController!.value.isPlaying) {
-                              _videoController!.pause();
-                            } else {
-                              _videoController!.play();
-                            }
-                          });
-                        },
-                      ),
-                      Expanded(
-                        child: SliderTheme(
-                          data: SliderTheme.of(context).copyWith(
-                            trackHeight: 3,
-                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
-                          ),
-                          child: Slider(
-                            value: posMs.toDouble().clamp(0.0, totalMs > 0 ? totalMs : 1.0),
-                            min: 0.0,
-                            max: totalMs > 0 ? totalMs : 1.0,
-                            onChanged: (val) {
-                              _videoController!.seekTo(Duration(milliseconds: val.toInt()));
-                              _playheadMs.value = val.toInt();
-                            },
-                          ),
-                        ),
-                      ),
-                      Text(
-                        '${TimestampUtils.formatDuration(posMs)} / ${TimestampUtils.formatDuration(totalMs.toInt())}',
-                        style: const TextStyle(color: Colors.white, fontSize: 11, fontFamily: 'monospace'),
-                      ),
-                      PopupMenuButton<double>(
-                        tooltip: 'Playback Speed',
-                        onSelected: (speed) {
-                          setState(() => _playbackSpeed = speed);
-                          _videoController!.setPlaybackSpeed(speed);
-                        },
-                        itemBuilder: (_) => const [
-                          PopupMenuItem(value: 0.5, child: Text('0.5x')),
-                          PopupMenuItem(value: 0.75, child: Text('0.75x')),
-                          PopupMenuItem(value: 1.0, child: Text('1.0x (Normal)')),
-                          PopupMenuItem(value: 1.25, child: Text('1.25x')),
-                          PopupMenuItem(value: 1.5, child: Text('1.5x')),
-                          PopupMenuItem(value: 2.0, child: Text('2.0x')),
-                        ],
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                          child: Text(
-                            '${_playbackSpeed}x',
-                            style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        iconSize: 20,
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(
-                          _isFullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
-                          color: Colors.white,
-                        ),
-                        tooltip: _isFullscreen ? 'Exit Fullscreen' : 'Fullscreen',
-                        onPressed: () {
-                          setState(() => _isFullscreen = !_isFullscreen);
-                        },
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ),
-        ],
-      ),
+    final mediaPath = _project?.mediaPath;
+    return StudioVideoPlayer(
+      controller: _videoController,
+      hasMedia: mediaPath != null && mediaPath.isNotEmpty,
+      isInitializing: _isVideoInitializing,
+      errorMessage: _videoErrorMessage,
+      onRetry: (mediaPath != null && mediaPath.isNotEmpty)
+          ? () => _initVideoPlayer(mediaPath)
+          : null,
+      playheadMs: _playheadMs,
+      activeCueAt: _activeCueAt,
+      style: _style,
+      isFullscreen: _isFullscreen,
+      isLandscape: isLandscape,
+      onToggleFullscreen: _toggleFullscreen,
     );
   }
 
@@ -1139,7 +1153,7 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
               backgroundColor: Colors.black54,
               child: IconButton(
                 icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
-                onPressed: () => setState(() => _isFullscreen = false),
+                onPressed: _toggleFullscreen,
               ),
             ),
           ),

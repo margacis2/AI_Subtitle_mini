@@ -59,3 +59,21 @@ Write `app.py` (from `server/app.py`), start uvicorn in the background on port `
 !./cloudflared tunnel --url http://localhost:8000
 ```
 Copy the printed `https://*.trycloudflare.com` URL into **Cloud & Server Settings** (leave Port empty for HTTPS 443), set `AISUB_API_TOKEN` before launching uvicorn, and test the connection.
+
+> **Termux Note**: On some Android Termux environments, `ctranslate2` / `faster-whisper` prebuilt wheels may not be available on PyPI for Bionic libc. If `pip install faster-whisper` fails to compile `ctranslate2`, use Termux `tur-repo` or run the server on a Linux/Windows PC or Colab session instead.
+
+---
+
+## API Protocol (v2.0)
+
+| Endpoint | Method | Description |
+| :--- | :--- | :--- |
+| `/health` or `/api/v1/health` | `GET` | Health status, device accelerator, loaded/available models |
+| `/v1/capabilities` | `GET` | Async job support, SSE support, models, translation capability |
+| `/v1/jobs` | `POST` | Multipart media upload; creates async job and returns `job_id` |
+| `/v1/jobs/{job_id}` | `GET` | Real server-side job status, progress `[0..1]`, and result segments |
+| `/v1/jobs/{job_id}/events` | `GET` | Server-Sent Events (SSE) stream of job progress updates |
+| `/v1/jobs/{job_id}/cancel` | `POST` | Cooperative cancellation of running/queued remote job |
+| `/v1/translate` or `/api/v1/translate` | `POST` | Batch text translation (`texts`, `source_lang`, `target_lang`) |
+| `/v1/audio/transcriptions` | `POST` | OpenAI-compatible multipart transcription endpoint |
+

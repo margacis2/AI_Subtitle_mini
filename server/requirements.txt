@@ -1,9 +1,9 @@
-fastapi>=0.115.0
-uvicorn[standard]>=0.30.0
-python-multipart>=0.0.9
-faster-whisper>=1.0.3
-pydantic>=2.7.0
-# Optional for /api/v1/translate:
-# transformers>=4.44.0
-# sentencepiece>=0.2.0
-# torch>=2.3.0
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+python-multipart==0.0.18
+faster-whisper==1.1.0
+pydantic==2.10.3
+# Optional for /v1/translate and /api/v1/translate:
+# transformers==4.46.3
+# sentencepiece==0.2.0
+# torch==2.5.1

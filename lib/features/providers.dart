@@ -54,6 +54,8 @@ class UserSettingsNotifier extends Notifier<UserSettings> {
   void setPerformanceProfile(PerformanceProfile profile) => updateSettings(state.copyWith(performanceProfile: profile));
   void setExecutionMode(ExecutionMode mode) => updateSettings(state.copyWith(defaultExecutionMode: mode));
   void setOutputMode(SubtitleOutputMode mode) => updateSettings(state.copyWith(defaultOutputMode: mode));
+  void setAppLocale(String code) => updateSettings(state.copyWith(appLocaleCode: code, hasSelectedAppLanguage: true));
+  void setThemeStyle(AppThemeStyle style) => updateSettings(state.copyWith(themeStyle: style));
 }
 
 final settingsProvider = NotifierProvider<UserSettingsNotifier, UserSettings>(

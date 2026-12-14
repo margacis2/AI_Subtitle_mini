@@ -25,8 +25,6 @@ android {
 
     defaultConfig {
         applicationId = "com.aisubtitle.ai_subtitle_studio"
-        // Side-by-side install suffix so v2.0.0 installs alongside v1.0.0 without replacing it
-        applicationIdSuffix = ".v2"
         minSdk = 24
         targetSdk = 35
         versionCode = flutter.versionCode

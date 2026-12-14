@@ -6,12 +6,45 @@ import '../../domain/entities/performance_profile.dart';
 import '../../domain/entities/server_config.dart';
 import '../../domain/entities/subtitle_cue.dart';
 
+class ServerCapabilities {
+  final bool asyncJobs;
+  final bool sseEvents;
+  final List<String> transcriptionModels;
+  final bool translationSupported;
+  final String? device;
+  final String? version;
+
+  const ServerCapabilities({
+    this.asyncJobs = false,
+    this.sseEvents = false,
+    this.transcriptionModels = const [],
+    this.translationSupported = false,
+    this.device,
+    this.version,
+  });
+
+  factory ServerCapabilities.fromJson(Map<String, dynamic> json) {
+    final models = (json['transcription_models'] as List? ?? json['models'] as List? ?? [])
+        .map((e) => e.toString())
+        .toList();
+    return ServerCapabilities(
+      asyncJobs: json['async_jobs'] == true,
+      sseEvents: json['sse_events'] == true,
+      transcriptionModels: models,
+      translationSupported: json['translation_supported'] == true,
+      device: json['device']?.toString(),
+      version: json['version']?.toString(),
+    );
+  }
+}
+
 class ServerConnectionStatus {
   final bool ok;
   final int latencyMs;
   final String message;
   final List<String> availableModels;
   final String? deviceAccelerator;
+  final ServerCapabilities? capabilities;
 
   const ServerConnectionStatus({
     required this.ok,
@@ -19,6 +52,7 @@ class ServerConnectionStatus {
     required this.message,
     this.availableModels = const [],
     this.deviceAccelerator,
+    this.capabilities,
   });
 }
 
@@ -92,25 +126,41 @@ class AiServerClient {
     final sw = Stopwatch()..start();
 
     try {
-      final path = config.apiFormat == ServerApiFormat.aiSubServer ? '/api/v1/health' : '/v1/models';
-      final resp = await dio.get(path);
+      Response<dynamic> resp;
+      ServerCapabilities? caps;
+      if (config.apiFormat == ServerApiFormat.aiSubServer) {
+        try {
+          resp = await dio.get('/v1/capabilities');
+          if (resp.data is Map) {
+            caps = ServerCapabilities.fromJson(Map<String, dynamic>.from(resp.data as Map));
+          }
+        } on DioException catch (e) {
+          if (e.response?.statusCode == 404) {
+            resp = await dio.get('/api/v1/health');
+          } else {
+            rethrow;
+          }
+        }
+      } else {
+        resp = await dio.get('/v1/models');
+      }
       sw.stop();
 
       final data = resp.data;
-      final models = <String>[];
-      String? accel;
+      final models = <String>[...(caps?.transcriptionModels ?? const [])];
+      String? accel = caps?.device;
 
       if (data is Map) {
-        if (data['models'] is List) {
+        if (models.isEmpty && data['models'] is List) {
           for (final m in data['models'] as List) {
             if (m is String) models.add(m);
           }
-        } else if (data['data'] is List) {
+        } else if (models.isEmpty && data['data'] is List) {
           for (final m in data['data'] as List) {
             if (m is Map && m['id'] != null) models.add(m['id'].toString());
           }
         }
-        if (data['device'] != null) accel = data['device'].toString();
+        if (accel == null && data['device'] != null) accel = data['device'].toString();
       }
 
       return ServerConnectionStatus(
@@ -119,6 +169,7 @@ class AiServerClient {
         message: 'Connected (${resp.statusCode}) in ${sw.elapsedMilliseconds} ms',
         availableModels: models,
         deviceAccelerator: accel,
+        capabilities: caps,
       );
     } on DioException catch (e) {
       sw.stop();
@@ -159,44 +210,142 @@ class AiServerClient {
     final cancelToken = CancelToken();
 
     try {
-      onProgress?.call(0.15, 'Uploading audio to ${config.name}...');
+      onProgress?.call(0.02, 'Uploading audio to ${config.name}...');
 
-      final endpointPath = config.apiFormat == ServerApiFormat.aiSubServer
-          ? '/api/v1/transcribe'
-          : '/v1/audio/transcriptions';
+      dynamic responseData;
 
-      final responseData = await _withRetry(config.retryCount, () async {
-        if (isCancelled?.call() == true) {
-          cancelToken.cancel('Cancelled by user');
-          throw Exception('Job cancelled by user.');
-        }
-
-        final formMap = <String, dynamic>{
-          'file': await MultipartFile.fromFile(audioPath, filename: file.uri.pathSegments.last),
-          'model': config.transcriptionModelId,
-          if (language.isNotEmpty && language != 'auto') 'language': language,
-          if (config.apiFormat == ServerApiFormat.openAiCompatible) 'response_format': 'verbose_json',
-        };
-
-        final resp = await dio.post(
-          endpointPath,
-          data: FormData.fromMap(formMap),
-          cancelToken: cancelToken,
-          onSendProgress: (sent, total) {
+      if (config.apiFormat == ServerApiFormat.aiSubServer) {
+        bool usedAsyncJobs = false;
+        try {
+          final createResp = await _withRetry(config.retryCount, () async {
             if (isCancelled?.call() == true) {
               cancelToken.cancel('Cancelled by user');
-              return;
+              throw Exception('Job cancelled by user.');
             }
-            if (total > 0) {
-              final frac = (sent / total).clamp(0.0, 1.0);
-              onProgress?.call(0.15 + frac * 0.45, 'Uploading audio (${(frac * 100).toStringAsFixed(0)}%)...');
-            }
-          },
-        );
-        return resp.data;
-      });
+            final formMap = <String, dynamic>{
+              'file': await MultipartFile.fromFile(audioPath, filename: file.uri.pathSegments.last),
+              'model': config.transcriptionModelId,
+              if (language.isNotEmpty && language != 'auto') 'language': language,
+            };
+            return await dio.post(
+              '/v1/jobs',
+              data: FormData.fromMap(formMap),
+              cancelToken: cancelToken,
+              onSendProgress: (sent, total) {
+                if (isCancelled?.call() == true) {
+                  cancelToken.cancel('Cancelled by user');
+                  return;
+                }
+                if (total > 0) {
+                  final frac = (sent / total).clamp(0.0, 1.0);
+                  onProgress?.call(frac * 0.35, 'Uploading audio (${(frac * 100).toStringAsFixed(0)}%)...');
+                }
+              },
+            );
+          });
 
-      onProgress?.call(0.85, 'Parsing remote transcription segments...');
+          if (createResp.data is Map && (createResp.data as Map)['job_id'] != null) {
+            usedAsyncJobs = true;
+            final remoteJobId = (createResp.data as Map)['job_id'].toString();
+            onProgress?.call(0.35, 'Uploaded. Waiting for remote worker...');
+
+            while (true) {
+              if (isCancelled?.call() == true) {
+                try {
+                  await dio.post('/v1/jobs/$remoteJobId/cancel');
+                } catch (_) {}
+                throw Exception('Job cancelled by user.');
+              }
+
+              final pollResp = await dio.get('/v1/jobs/$remoteJobId');
+              final jobData = Map<String, dynamic>.from(pollResp.data as Map);
+              final status = jobData['status']?.toString() ?? 'queued';
+              final serverProgress = (jobData['progress'] as num?)?.toDouble() ?? 0.0;
+              final msg = jobData['message']?.toString() ?? 'Remote $status...';
+
+              if (status == 'completed') {
+                responseData = jobData['result'];
+                break;
+              } else if (status == 'failed') {
+                throw Exception(jobData['error']?.toString() ?? 'Remote job failed.');
+              } else if (status == 'cancelled') {
+                throw Exception('Remote job cancelled.');
+              }
+
+              onProgress?.call(
+                (0.35 + serverProgress * 0.60).clamp(0.35, 0.95),
+                msg,
+              );
+              await Future.delayed(const Duration(milliseconds: 600));
+            }
+          }
+        } on DioException catch (e) {
+          if (e.response?.statusCode != 404 && e.response?.statusCode != 405) {
+            rethrow;
+          }
+        }
+
+        if (!usedAsyncJobs) {
+          responseData = await _withRetry(config.retryCount, () async {
+            if (isCancelled?.call() == true) {
+              cancelToken.cancel('Cancelled by user');
+              throw Exception('Job cancelled by user.');
+            }
+            final formMap = <String, dynamic>{
+              'file': await MultipartFile.fromFile(audioPath, filename: file.uri.pathSegments.last),
+              'model': config.transcriptionModelId,
+              if (language.isNotEmpty && language != 'auto') 'language': language,
+            };
+            final resp = await dio.post(
+              '/api/v1/transcribe',
+              data: FormData.fromMap(formMap),
+              cancelToken: cancelToken,
+              onSendProgress: (sent, total) {
+                if (isCancelled?.call() == true) {
+                  cancelToken.cancel('Cancelled by user');
+                  return;
+                }
+                if (total > 0) {
+                  final frac = (sent / total).clamp(0.0, 1.0);
+                  onProgress?.call(frac * 0.45, 'Uploading audio (${(frac * 100).toStringAsFixed(0)}%)...');
+                }
+              },
+            );
+            return resp.data;
+          });
+        }
+      } else {
+        responseData = await _withRetry(config.retryCount, () async {
+          if (isCancelled?.call() == true) {
+            cancelToken.cancel('Cancelled by user');
+            throw Exception('Job cancelled by user.');
+          }
+          final formMap = <String, dynamic>{
+            'file': await MultipartFile.fromFile(audioPath, filename: file.uri.pathSegments.last),
+            'model': config.transcriptionModelId,
+            if (language.isNotEmpty && language != 'auto') 'language': language,
+            'response_format': 'verbose_json',
+          };
+          final resp = await dio.post(
+            '/v1/audio/transcriptions',
+            data: FormData.fromMap(formMap),
+            cancelToken: cancelToken,
+            onSendProgress: (sent, total) {
+              if (isCancelled?.call() == true) {
+                cancelToken.cancel('Cancelled by user');
+                return;
+              }
+              if (total > 0) {
+                final frac = (sent / total).clamp(0.0, 1.0);
+                onProgress?.call(frac * 0.45, 'Uploading audio (${(frac * 100).toStringAsFixed(0)}%)...');
+              }
+            },
+          );
+          return resp.data;
+        });
+      }
+
+      onProgress?.call(0.96, 'Parsing remote transcription segments...');
 
       final cues = <SubtitleCue>[];
       if (responseData is Map) {

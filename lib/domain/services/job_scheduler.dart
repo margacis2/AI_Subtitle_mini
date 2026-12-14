@@ -8,6 +8,7 @@ import '../../data/remote/ai_server_client.dart';
 import '../../native/bindings/rust_scheduler_ffi.dart';
 import '../../native/media/audio_extractor.dart';
 import '../../native/media/wav_utils.dart';
+import '../../native/storage/media_library_service.dart';
 import '../../native/whisper/whisper_engine.dart';
 import '../../native/whisper/whisper_model_manager.dart';
 import '../entities/benchmark_record.dart';
@@ -17,6 +18,7 @@ import '../entities/project.dart';
 import '../entities/subtitle_cue.dart';
 import '../entities/user_settings.dart';
 import 'offline_translation_engine.dart';
+import 'pipeline_progress.dart';
 import 'profanity_filter_service.dart';
 import 'subtitle_splitting_service.dart';
 import 'translation_pack_manager.dart';
@@ -147,23 +149,60 @@ class JobScheduler {
         return;
       }
 
-      await ForegroundServiceBridge().startOrUpdate(
-        title: project.name,
-        stage: 'Preparing media...',
-        progressPercent: 5,
+      String audioPath = project.audioPath ?? '';
+      final needsExtraction = audioPath.isEmpty || !File(audioPath).existsSync();
+      final needsTranslation = project.targetLanguage != null &&
+          project.targetLanguage!.isNotEmpty &&
+          project.targetLanguage != project.sourceLanguage;
+
+      final tracker = PipelineProgressTracker(
+        needsExtraction: needsExtraction,
+        needsTranslation: needsTranslation,
       );
 
+      tracker.beginStage(PipelineStage.inspection, indeterminate: true);
+      await _updateJob(
+        job,
+        JobStage.preparing,
+        tracker.overallProgress,
+        'Inspecting media source...',
+      );
+      await ForegroundServiceBridge().startOrUpdate(
+        title: project.name,
+        stage: 'Inspecting media...',
+        progressPercent: (tracker.overallProgress * 100).round(),
+      );
+
+      String? materializedTempPath;
+      String? resolvedMediaPath = project.mediaPath;
+      if (needsExtraction &&
+          resolvedMediaPath != null &&
+          resolvedMediaPath.startsWith('content://')) {
+        resolvedMediaPath = await MediaLibraryService().materializeToLocalPath(
+          resolvedMediaPath,
+          fileName: project.name,
+        );
+        materializedTempPath = resolvedMediaPath;
+      }
+      tracker.completeStage(PipelineStage.inspection);
+
       // 1. Extract 16kHz Mono PCM WAV
-      await _updateJob(job, JobStage.extractingAudio, 0.08, 'Extracting 16kHz audio track...');
-      String audioPath = project.audioPath ?? '';
-      if (audioPath.isEmpty || !File(audioPath).existsSync()) {
-        if (project.mediaPath != null && File(project.mediaPath!).existsSync()) {
+      if (needsExtraction) {
+        if (resolvedMediaPath != null && File(resolvedMediaPath).existsSync()) {
+          tracker.beginStage(PipelineStage.extraction);
+          await _updateJob(
+            job,
+            JobStage.extractingAudio,
+            tracker.overallProgress,
+            'Extracting 16kHz audio track...',
+          );
           final extractedFile = await _audioExtractor.extractAudio(
-            inputPath: project.mediaPath!,
+            inputPath: resolvedMediaPath,
             knownDurationMs: project.durationMs,
             isCancelled: () => _cancelledJobIds.contains(job.id) || _pausedJobIds.contains(job.id),
             onProgress: (p, s) {
-              final pct = 0.08 + (p * 0.17);
+              tracker.updateStage(PipelineStage.extraction, p);
+              final pct = tracker.overallProgress;
               _updateJob(job, JobStage.extractingAudio, pct, s);
               ForegroundServiceBridge().startOrUpdate(
                 title: project.name,
@@ -174,9 +213,16 @@ class JobScheduler {
           );
           audioPath = extractedFile.path;
           await _db.saveProject(project.copyWith(audioPath: audioPath));
+          tracker.completeStage(PipelineStage.extraction);
         } else {
           throw Exception('Media file could not be accessed.');
         }
+      }
+      if (materializedTempPath != null) {
+        try {
+          final tmp = File(materializedTempPath);
+          if (await tmp.exists()) await tmp.delete();
+        } catch (_) {}
       }
 
       if (_pausedJobIds.contains(job.id)) {
@@ -225,10 +271,11 @@ class JobScheduler {
             ? policy.threads
             : settings.threadCount.clamp(1, policy.threads.clamp(2, 8));
 
+        tracker.beginStage(PipelineStage.transcription);
         await _updateJob(
           job,
           JobStage.transcribing,
-          0.25,
+          tracker.overallProgress,
           policy.throttled ? '${policy.reason} ($effectiveThreads threads)...' : 'Running native C++ Whisper ($effectiveThreads threads)...',
           audioDurationSeconds: audioDurationSec,
         );
@@ -258,8 +305,8 @@ class JobScheduler {
             _cuesStreamController.add(ProjectCuesEvent(projectId: project.id, cues: masked));
           },
           onProgress: (p, s) {
-            final pct = 0.25 + (p * 0.50);
-            _updateJob(job, JobStage.transcribing, pct, s, audioDurationSeconds: audioDurationSec);
+            tracker.updateStage(PipelineStage.transcription, p);
+            _updateJob(job, JobStage.transcribing, tracker.overallProgress, s, audioDurationSeconds: audioDurationSec);
           },
           onDetailedProgress: ({
             required double progress,
@@ -271,7 +318,8 @@ class JobScheduler {
             Duration? audioDuration,
             double? rtf,
           }) {
-            final pct = 0.25 + (progress * 0.50);
+            tracker.updateStage(PipelineStage.transcription, progress);
+            final pct = tracker.overallProgress;
             _updateJob(
               job,
               JobStage.transcribing,
@@ -297,6 +345,7 @@ class JobScheduler {
         processTimeMs = metrics.processTimeMs;
         measuredRtf = metrics.rtf;
         backendLabel = diag.hasNeonAcceleration ? 'whisper.cpp (ARM64 NEON)' : 'whisper.cpp (CPU)';
+        tracker.completeStage(PipelineStage.transcription);
       } else {
         // 2B. Cloud API or User-Hosted Server Transcription
         final activeServer = await _db.getActiveServerConfig();
@@ -305,11 +354,12 @@ class JobScheduler {
         }
 
         final sw = Stopwatch()..start();
+        tracker.beginStage(PipelineStage.transcription);
         await _updateJob(
           job,
           JobStage.transcribing,
-          0.25,
-          'Sending audio to ${activeServer.name}...',
+          tracker.overallProgress,
+          'Uploading audio to ${activeServer.name}...',
           audioDurationSeconds: audioDurationSec,
         );
 
@@ -320,7 +370,8 @@ class JobScheduler {
           language: project.sourceLanguage,
           isCancelled: () => _cancelledJobIds.contains(job.id) || _pausedJobIds.contains(job.id),
           onProgress: (p, s) {
-            final pct = 0.25 + (p * 0.50);
+            tracker.updateStage(PipelineStage.transcription, p);
+            final pct = tracker.overallProgress;
             _updateJob(job, JobStage.transcribing, pct, s, elapsedSeconds: sw.elapsed.inSeconds);
             ForegroundServiceBridge().startOrUpdate(
               title: project.name,
@@ -333,6 +384,7 @@ class JobScheduler {
         processTimeMs = sw.elapsedMilliseconds;
         measuredRtf = totalAudioMs > 0 ? processTimeMs / totalAudioMs : 0.0;
         backendLabel = '${effectiveMode.displayName} (${activeServer.name})';
+        tracker.completeStage(PipelineStage.transcription);
       }
 
       if (_pausedJobIds.contains(job.id)) {
@@ -345,21 +397,21 @@ class JobScheduler {
 
       // 3. Translation (Local ONNX or Remote Server)
       List<SubtitleCue> cuesToFormat = rawCues;
-      if (project.targetLanguage != null &&
-          project.targetLanguage!.isNotEmpty &&
-          project.targetLanguage != project.sourceLanguage) {
-        await _updateJob(job, JobStage.translating, 0.76, 'Translating subtitles to ${project.targetLanguage}...');
+      if (needsTranslation) {
+        tracker.beginStage(PipelineStage.translation);
+        await _updateJob(job, JobStage.translating, tracker.overallProgress, 'Translating subtitles to ${project.targetLanguage}...');
         final transWatch = Stopwatch()..start();
 
         if (effectiveMode == ExecutionMode.local) {
           final packs = await TranslationPackManager().getPacksWithStatus();
           final matchingPack = packs
               .where((p) => p.sourceLang == project.sourceLanguage && p.targetLang == project.targetLanguage && p.isInstalled)
-              .firstOrNull;
+              .firstOrNull ??
+              packs.where((p) => p.id == 'nllb-200-600m' && p.isInstalled).firstOrNull;
 
           if (matchingPack == null || matchingPack.localPath == null) {
             throw StateError(
-              'Neural language pack for ${project.sourceLanguage} -> ${project.targetLanguage} is not installed locally.',
+              'No installed local translation pack supports ${project.sourceLanguage} -> ${project.targetLanguage}. Install a compatible pack or NLLB-200 in Language Packs.',
             );
           }
 
@@ -371,12 +423,13 @@ class JobScheduler {
             outputMode: project.outputMode,
             isCancelled: () => _cancelledJobIds.contains(job.id),
             onProgress: (p, s) {
+              tracker.updateStage(PipelineStage.translation, p);
               final elapsedSec = transWatch.elapsed.inSeconds;
               final etaSec = p > 0.05 ? ((elapsedSec / p) - elapsedSec).round() : null;
               _updateJob(
                 job,
                 JobStage.translating,
-                0.76 + (p * 0.16),
+                tracker.overallProgress,
                 s,
                 elapsedSeconds: elapsedSec,
                 etaSeconds: etaSec,
@@ -396,11 +449,13 @@ class JobScheduler {
             outputMode: project.outputMode,
             isCancelled: () => _cancelledJobIds.contains(job.id),
             onProgress: (p, s) {
-              _updateJob(job, JobStage.translating, 0.76 + (p * 0.16), s);
+              tracker.updateStage(PipelineStage.translation, p);
+              _updateJob(job, JobStage.translating, tracker.overallProgress, s);
             },
           );
         }
         transWatch.stop();
+        tracker.completeStage(PipelineStage.translation);
       }
 
       if (_cancelledJobIds.contains(job.id)) {
@@ -408,7 +463,8 @@ class JobScheduler {
       }
 
       // 4. Formatting, Splitting, Profanity Policy & Save
-      await _updateJob(job, JobStage.formatting, 0.94, 'Formatting subtitle cues & timing...');
+      tracker.beginStage(PipelineStage.formatting);
+      await _updateJob(job, JobStage.formatting, tracker.overallProgress, 'Formatting subtitle cues & timing...');
       final splitCues = _splittingService.splitCues(cuesToFormat);
       final finalCues = ProfanityFilterService.maskCues(
         splitCues,

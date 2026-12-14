@@ -260,25 +260,52 @@ class SettingsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
 
-          // 5. APPEARANCE
-          _buildHeader(theme, 'APPEARANCE'),
+          // 5. APPEARANCE & LANGUAGE
+          _buildHeader(theme, 'APPEARANCE & LANGUAGE'),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: DropdownButtonFormField<ThemeMode>(
-                initialValue: settings.themeMode,
-                decoration: const InputDecoration(
-                  labelText: 'Application Theme',
-                  border: OutlineInputBorder(),
-                ),
-                items: const [
-                  DropdownMenuItem(value: ThemeMode.dark, child: Text('Dark Mode (Recommended)')),
-                  DropdownMenuItem(value: ThemeMode.light, child: Text('Light Mode')),
-                  DropdownMenuItem(value: ThemeMode.system, child: Text('Follow System Theme')),
+              child: Column(
+                children: [
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.language_rounded),
+                    title: const Text('App Language'),
+                    subtitle: Text('Current: ${settings.appLocaleCode.toUpperCase()}'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.push('/app-language'),
+                  ),
+                  const Divider(height: 20),
+                  DropdownButtonFormField<AppThemeStyle>(
+                    initialValue: settings.themeStyle,
+                    decoration: const InputDecoration(
+                      labelText: 'Visual Style',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: AppThemeStyle.values
+                        .map((s) => DropdownMenuItem(value: s, child: Text(s.displayName)))
+                        .toList(),
+                    onChanged: (val) {
+                      if (val != null) notifier.setThemeStyle(val);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<ThemeMode>(
+                    initialValue: settings.themeMode,
+                    decoration: const InputDecoration(
+                      labelText: 'Brightness Mode',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: ThemeMode.dark, child: Text('Dark Mode (Recommended)')),
+                      DropdownMenuItem(value: ThemeMode.light, child: Text('Light Mode')),
+                      DropdownMenuItem(value: ThemeMode.system, child: Text('Follow System Theme')),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) notifier.setThemeMode(val);
+                    },
+                  ),
                 ],
-                onChanged: (val) {
-                  if (val != null) notifier.setThemeMode(val);
-                },
               ),
             ),
           ),

@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
+import '../../../app/theme/app_tokens.dart';
 import '../../../data/database/app_database.dart';
 import '../../../data/serializers/ass_serializer.dart';
 import '../../../data/serializers/srt_serializer.dart';
@@ -15,8 +16,10 @@ import '../../../domain/entities/performance_profile.dart';
 import '../../../domain/entities/processing_job.dart';
 import '../../../domain/entities/project.dart';
 import '../../../domain/entities/subtitle_cue.dart';
+import '../../../domain/services/language_catalogue_service.dart';
 import '../../../native/media/media_inspector.dart';
 import '../../providers.dart';
+import '../../shared/widgets/language_picker_sheet.dart';
 
 class NewProjectScreen extends ConsumerStatefulWidget {
   const NewProjectScreen({super.key});
@@ -38,19 +41,7 @@ class _NewProjectScreenState extends ConsumerState<NewProjectScreen> {
   late SubtitleOutputMode _outputMode;
   bool _isLoading = false;
   bool _initializedDefaults = false;
-
-  final List<Map<String, String>> _languages = [
-    {'code': 'auto', 'name': 'Auto-detect Language'},
-    {'code': 'en', 'name': 'English'},
-    {'code': 'es', 'name': 'Spanish'},
-    {'code': 'fr', 'name': 'French'},
-    {'code': 'de', 'name': 'German'},
-    {'code': 'ja', 'name': 'Japanese'},
-    {'code': 'ko', 'name': 'Korean'},
-    {'code': 'hi', 'name': 'Hindi'},
-    {'code': 'ta', 'name': 'Tamil'},
-    {'code': 'zh', 'name': 'Chinese'},
-  ];
+  final LanguageCatalogueService _langCatalogue = LanguageCatalogueService();
 
   @override
   void didChangeDependencies() {
@@ -141,8 +132,16 @@ class _NewProjectScreenState extends ConsumerState<NewProjectScreen> {
     // Validate local model or active remote server before queuing
     if (_selectedMediaList.isNotEmpty) {
       if (_executionMode == ExecutionMode.local) {
+        ref.invalidate(whisperModelsProvider);
         final models = await ref.read(whisperModelsProvider.future);
-        final chosen = models.where((m) => m.id == _selectedModel).firstOrNull;
+        var chosen = models.where((m) => m.id == _selectedModel && m.isInstalled).firstOrNull;
+        if (chosen == null) {
+          final fallback = models.where((m) => m.isInstalled).firstOrNull;
+          if (fallback != null) {
+            chosen = fallback;
+            _selectedModel = fallback.id;
+          }
+        }
         if (chosen == null || !chosen.isInstalled) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -173,6 +172,30 @@ class _NewProjectScreenState extends ConsumerState<NewProjectScreen> {
           }
           return;
         }
+        if (!mounted) return;
+        final consented = await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Remote Processing Consent'),
+                content: Text(
+                  'Your audio track (${_selectedMediaList.length} file(s)) will be uploaded to '
+                  '"${activeServer.name}" (${activeServer.baseUrl}) for remote transcription.\n\n'
+                  'Continue with remote upload?',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Upload & Process'),
+                  ),
+                ],
+              ),
+            ) ??
+            false;
+        if (!consented) return;
       }
     }
 
@@ -221,7 +244,7 @@ class _NewProjectScreenState extends ConsumerState<NewProjectScreen> {
         );
         await ref.read(projectsProvider.notifier).addOrUpdateProject(project);
         await db.replaceCuesForProject(projectId, parsedCues);
-        if (mounted) context.go('/editor/$projectId');
+        if (mounted) context.push('/editor/$projectId');
         return;
       }
 
@@ -283,7 +306,7 @@ class _NewProjectScreenState extends ConsumerState<NewProjectScreen> {
             SnackBar(content: Text('Queued ${createdJobs.length} job(s). Skipped $skippedDuplicates duplicate active file(s).')),
           );
         }
-        context.go('/batch-queue');
+        context.push('/batch-queue');
       }
     } catch (e) {
       if (mounted) {
@@ -423,7 +446,16 @@ class _NewProjectScreenState extends ConsumerState<NewProjectScreen> {
                   ),
                 ),
               )
-            else
+            else ...[
+              if (!installedModels.any((m) => m.id == _selectedModel))
+                Builder(builder: (context) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted && installedModels.isNotEmpty) {
+                      setState(() => _selectedModel = installedModels.first.id);
+                    }
+                  });
+                  return const SizedBox.shrink();
+                }),
               DropdownButtonFormField<String>(
                 initialValue: installedModels.any((m) => m.id == _selectedModel)
                     ? _selectedModel
@@ -439,6 +471,7 @@ class _NewProjectScreenState extends ConsumerState<NewProjectScreen> {
                   if (v != null) setState(() => _selectedModel = v);
                 },
               ),
+            ],
             const SizedBox(height: 12),
             DropdownButtonFormField<PerformanceProfile>(
               initialValue: _profile,
@@ -455,41 +488,137 @@ class _NewProjectScreenState extends ConsumerState<NewProjectScreen> {
           const SizedBox(height: 16),
 
           // 3. Language & Translation
-          Text('3. LANGUAGE & TRANSLATION', style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.primary, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          DropdownButtonFormField<String>(
-            initialValue: _sourceLanguage,
-            decoration: const InputDecoration(labelText: 'Spoken Audio Language'),
-            items: _languages.map((l) => DropdownMenuItem(value: l['code'], child: Text(l['name']!))).toList(),
-            onChanged: (v) {
-              if (v != null) setState(() => _sourceLanguage = v);
+          const SectionHeader(title: '3. Speech & Translation Languages'),
+          Builder(
+            builder: (context) {
+              final speechLangs = _langCatalogue.getSpeechLanguagesForModel(_selectedModel);
+              final currentSource = _langCatalogue.findByCode(_sourceLanguage) ?? LanguageCatalogueService.autoDetect;
+              final currentTarget = _targetLanguage != null ? _langCatalogue.findByCode(_targetLanguage!) : null;
+              final hasServer = ref.watch(activeServerConfigProvider).maybeWhen(
+                    data: (s) => s != null,
+                    orElse: () => false,
+                  );
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                      side: BorderSide(color: theme.dividerColor),
+                    ),
+                    leading: const Icon(Icons.record_voice_over_outlined),
+                    title: const Text('Spoken Audio Language'),
+                    subtitle: Text('${currentSource.name} (${currentSource.nativeName})'),
+                    trailing: const Icon(Icons.expand_more_rounded),
+                    onTap: () async {
+                      final recents = await _langCatalogue.getRecentLanguages(isSource: true);
+                      if (!context.mounted) return;
+                      final picked = await showLanguagePickerSheet(
+                        context: context,
+                        title: 'Select Spoken Language (${speechLangs.length})',
+                        languages: speechLangs,
+                        selectedCode: _sourceLanguage,
+                        recentCodes: recents,
+                      );
+                      if (picked != null && picked.code.isNotEmpty) {
+                        await _langCatalogue.recordRecentLanguage(picked.code, isSource: true);
+                        setState(() => _sourceLanguage = picked.code);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                      side: BorderSide(color: theme.dividerColor),
+                    ),
+                    leading: const Icon(Icons.translate_rounded),
+                    title: const Text('Target Translation Language'),
+                    subtitle: Text(
+                      currentTarget == null
+                          ? 'None (Keep Original Language)'
+                          : '${currentTarget.name} (${currentTarget.nativeName})',
+                    ),
+                    trailing: const Icon(Icons.expand_more_rounded),
+                    onTap: () async {
+                      final recents = await _langCatalogue.getRecentLanguages(isSource: false);
+                      if (!context.mounted) return;
+                      final picked = await showLanguagePickerSheet(
+                        context: context,
+                        title: 'Select Target Language',
+                        languages: _langCatalogue.getTranslationLanguages(),
+                        selectedCode: _targetLanguage,
+                        recentCodes: recents,
+                        allowNone: true,
+                      );
+                      if (picked != null) {
+                        if (picked.code.isEmpty) {
+                          setState(() => _targetLanguage = null);
+                        } else {
+                          await _langCatalogue.recordRecentLanguage(picked.code, isSource: false);
+                          setState(() => _targetLanguage = picked.code);
+                        }
+                      }
+                    },
+                  ),
+                  if (_targetLanguage != null) ...[
+                    const SizedBox(height: 8),
+                    FutureBuilder<TranslationPairResolution>(
+                      future: _langCatalogue.resolveTranslationPair(
+                        sourceCode: _sourceLanguage,
+                        targetCode: _targetLanguage!,
+                        hasRemoteServer: hasServer || _executionMode != ExecutionMode.local,
+                      ),
+                      builder: (context, snap) {
+                        final res = snap.data;
+                        if (res == null) return const SizedBox.shrink();
+                        final ok = res.isImmediatelyRunnable;
+                        return Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: (ok ? AppTokens.success : AppTokens.warning).withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                ok ? Icons.check_circle_outline : Icons.info_outline,
+                                size: 18,
+                                color: ok ? AppTokens.success : AppTokens.warning,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(res.explanation, style: theme.textTheme.bodySmall),
+                              ),
+                              if (res.status == TranslationSupportStatus.localDownloadable)
+                                TextButton(
+                                  onPressed: () => context.push('/language-packs'),
+                                  child: const Text('Get Pack'),
+                                ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<SubtitleOutputMode>(
+                      initialValue: _outputMode,
+                      decoration: const InputDecoration(labelText: 'Translation Display Mode'),
+                      items: SubtitleOutputMode.values
+                          .map((m) => DropdownMenuItem(value: m, child: Text(m.displayName)))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setState(() => _outputMode = v);
+                      },
+                    ),
+                  ],
+                ],
+              );
             },
           ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String?>(
-            initialValue: _targetLanguage,
-            decoration: const InputDecoration(labelText: 'Optional Subtitle Translation'),
-            items: [
-              const DropdownMenuItem<String?>(value: null, child: Text('None (Original Language Only)')),
-              ..._languages
-                  .where((l) => l['code'] != 'auto')
-                  .map((l) => DropdownMenuItem<String?>(value: l['code'], child: Text('Translate to ${l['name']}'))),
-            ],
-            onChanged: (v) => setState(() => _targetLanguage = v),
-          ),
-          if (_targetLanguage != null) ...[
-            const SizedBox(height: 12),
-            DropdownButtonFormField<SubtitleOutputMode>(
-              initialValue: _outputMode,
-              decoration: const InputDecoration(labelText: 'Translation Display Mode'),
-              items: SubtitleOutputMode.values
-                  .map((m) => DropdownMenuItem(value: m, child: Text(m.displayName)))
-                  .toList(),
-              onChanged: (v) {
-                if (v != null) setState(() => _outputMode = v);
-              },
-            ),
-          ],
 
           const SizedBox(height: 24),
           SizedBox(

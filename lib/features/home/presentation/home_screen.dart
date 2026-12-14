@@ -3,672 +3,581 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
-import '../../../core/utilities/timestamp_utils.dart';
+import '../../../app/shell/main_shell.dart';
+import '../../../app/theme/app_tokens.dart';
+import '../../../domain/entities/processing_job.dart';
 import '../../../domain/entities/project.dart';
-import '../../batch_queue/presentation/batch_queue_screen.dart';
-import '../../language_packs/presentation/language_packs_screen.dart';
-import '../../model_library/presentation/model_library_screen.dart';
-import '../../translation/presentation/translate_screen.dart';
 import '../../providers.dart';
 
-class HomeScreen extends ConsumerStatefulWidget {
-  const HomeScreen({super.key});
+/// Root entry widget hosting the 5-tab Studio Shell (Home, Library, Create,
+/// Processing, Settings).
+class HomeScreen extends StatelessWidget {
+  final int initialTab;
 
-  @override
-  ConsumerState<HomeScreen> createState() => _HomeScreenState();
-}
-
-class _HomeScreenState extends ConsumerState<HomeScreen> {
-  int _currentIndex = 0;
-  final TextEditingController _searchController = TextEditingController();
-  String _searchQuery = '';
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
+  const HomeScreen({super.key, this.initialTab = 0});
 
   @override
   Widget build(BuildContext context) {
+    return MainShell(
+      initialIndex: initialTab,
+      homeBuilder: (switchTab) => _HomeOverviewTab(onSwitchTab: switchTab),
+    );
+  }
+}
+
+class _HomeOverviewTab extends ConsumerWidget {
+  final void Function(int tabIndex) onSwitchTab;
+
+  const _HomeOverviewTab({required this.onSwitchTab});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final projectsAsync = ref.watch(projectsProvider);
     final jobsAsync = ref.watch(jobsProvider);
-    final theme = Theme.of(context);
+    final modelsAsync = ref.watch(whisperModelsProvider);
+    final packsAsync = ref.watch(languagePacksProvider);
+    final activeServerAsync = ref.watch(activeServerConfigProvider);
+    final diagAsync = ref.watch(diagnosticsProvider);
 
-    final activeJobsCount = jobsAsync.maybeWhen(
-      data: (jobs) => jobs.where((j) => j.stage.isActive).length,
-      orElse: () => 0,
-    );
+    final dividerColor = isDark ? AppTokens.darkDivider : AppTokens.lightDivider;
+    final elevatedBg =
+        isDark ? AppTokens.darkSurfaceElevated : AppTokens.lightSurfaceElevated;
 
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 16,
+        titleSpacing: AppTokens.space16,
         title: Row(
           children: [
             Container(
-              width: 36,
-              height: 36,
+              width: 30,
+              height: 30,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF6366F1).withAlpha(60),
-                    blurRadius: 10,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
+                color: AppTokens.brandPrimary,
+                borderRadius: BorderRadius.circular(AppTokens.radiusSm),
               ),
-              clipBehavior: Clip.antiAlias,
-              child: Image.asset(
-                'assets/images/app_logo.png',
-                fit: BoxFit.cover,
-                errorBuilder: (ctx, error, stackTrace) => const Icon(Icons.subtitles_rounded, color: Color(0xFF6366F1)),
+              child: const Icon(
+                Icons.subtitles_rounded,
+                size: 18,
+                color: Colors.white,
               ),
             ),
-            const SizedBox(width: 10),
-            const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'AI Sub Mini',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 17,
-                      letterSpacing: -0.4,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Color(0xFF10B981),
-                          shape: BoxShape.circle,
-                        ),
-                        child: SizedBox(width: 6, height: 6),
-                      ),
-                      SizedBox(width: 4),
-                      Text(
-                        '100% On-Device AI',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF10B981),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+            const SizedBox(width: AppTokens.space12),
+            const Text('AI Sub Mini'),
+            const SizedBox(width: AppTokens.space8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: AppTokens.brandPrimary.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: const Text(
+                '2.0',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppTokens.brandPrimaryLight,
+                ),
               ),
             ),
           ],
         ),
         actions: [
           IconButton(
-            icon: Badge(
-              isLabelVisible: activeJobsCount > 0,
-              backgroundColor: const Color(0xFF6366F1),
-              label: Text('$activeJobsCount', style: const TextStyle(fontWeight: FontWeight.bold)),
-              child: const Icon(Icons.flash_on_rounded),
-            ),
-            tooltip: 'Live Processing Queue',
-            onPressed: () => setState(() => _currentIndex = 2),
+            icon: const Icon(Icons.memory_rounded),
+            tooltip: 'AI Models',
+            onPressed: () => context.push('/models'),
           ),
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert_rounded),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            onSelected: (val) {
-              if (val == 'new_project') context.push('/new-project');
-              if (val == 'cloud_server') context.push('/cloud-server');
-              if (val == 'history') context.push('/history');
-              if (val == 'diagnostics') context.push('/diagnostics');
-              if (val == 'settings') context.push('/settings');
-              if (val == 'about') context.push('/about');
-            },
-            itemBuilder: (context) => [
-              const PopupMenuItem(
-                value: 'new_project',
-                child: Row(
-                  children: [
-                    Icon(Icons.add_rounded, size: 20),
-                    SizedBox(width: 10),
-                    Text('New Transcription'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'cloud_server',
-                child: Row(
-                  children: [
-                    Icon(Icons.cloud_sync_outlined, size: 20),
-                    SizedBox(width: 10),
-                    Text('Cloud & Remote Servers'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'history',
-                child: Row(
-                  children: [
-                    Icon(Icons.history_rounded, size: 20),
-                    SizedBox(width: 10),
-                    Text('History & Benchmarks'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'diagnostics',
-                child: Row(
-                  children: [
-                    Icon(Icons.monitor_heart_outlined, size: 20),
-                    SizedBox(width: 10),
-                    Text('Hardware Monitor'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'settings',
-                child: Row(
-                  children: [
-                    Icon(Icons.tune_rounded, size: 20),
-                    SizedBox(width: 10),
-                    Text('Settings'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'about',
-                child: Row(
-                  children: [
-                    Icon(Icons.info_outline_rounded, size: 20),
-                    SizedBox(width: 10),
-                    Text('About & Privacy'),
-                  ],
-                ),
-              ),
-            ],
+          IconButton(
+            icon: const Icon(Icons.translate_rounded),
+            tooltip: 'Language Packs',
+            onPressed: () => context.push('/language-packs'),
+          ),
+          IconButton(
+            icon: const Icon(Icons.cloud_outlined),
+            tooltip: 'Cloud & Server AI',
+            onPressed: () => context.push('/cloud-server'),
           ),
         ],
       ),
-      body: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 250),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        child: _buildBodyTab(_currentIndex, projectsAsync, theme),
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (index) => setState(() => _currentIndex = index),
-        destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.movie_creation_outlined),
-            selectedIcon: Icon(Icons.movie_creation_rounded),
-            label: 'Projects',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.translate_outlined),
-            selectedIcon: Icon(Icons.translate_rounded),
-            label: 'Translate',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.psychology_outlined),
-            selectedIcon: Icon(Icons.psychology_rounded),
-            label: 'Speech AI',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.language_outlined),
-            selectedIcon: Icon(Icons.language_rounded),
-            label: 'Lang Packs',
-          ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: activeJobsCount > 0,
-              label: Text('$activeJobsCount'),
-              child: const Icon(Icons.layers_outlined),
-            ),
-            selectedIcon: Badge(
-              isLabelVisible: activeJobsCount > 0,
-              label: Text('$activeJobsCount'),
-              child: const Icon(Icons.layers_rounded),
-            ),
-            label: 'Queue',
-          ),
-        ],
-      ),
-      floatingActionButton: _currentIndex == 0
-          ? FloatingActionButton.extended(
-              icon: const Icon(Icons.add_rounded),
-              label: const Text('New Subtitles'),
-              onPressed: () => context.push('/new-project'),
-            )
-          : null,
-    );
-  }
-
-  Widget _buildBodyTab(int index, AsyncValue<List<Project>> projectsAsync, ThemeData theme) {
-    switch (index) {
-      case 0:
-        return _buildProjectsTab(projectsAsync, theme);
-      case 1:
-        return const TranslateScreen();
-      case 2:
-        return const ModelLibraryScreen();
-      case 3:
-        return const LanguagePacksScreen();
-      case 4:
-        return const BatchQueueScreen();
-      default:
-        return _buildProjectsTab(projectsAsync, theme);
-    }
-  }
-
-  Widget _buildProjectsTab(AsyncValue<List<Project>> projectsAsync, ThemeData theme) {
-    return projectsAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (err, _) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.error_outline_rounded, size: 48, color: Colors.redAccent),
-              const SizedBox(height: 12),
-              Text('Error loading projects: $err', textAlign: TextAlign.center),
-              const SizedBox(height: 16),
-              FilledButton.tonal(
-                onPressed: () => ref.read(projectsProvider.notifier).loadProjects(),
-                child: const Text('Retry'),
+      body: RefreshIndicator(
+        onRefresh: () async {
+          ref.invalidate(projectsProvider);
+          ref.invalidate(jobsProvider);
+          ref.invalidate(whisperModelsProvider);
+          ref.invalidate(activeServerConfigProvider);
+          ref.invalidate(diagnosticsProvider);
+        },
+        child: CustomScrollView(
+          slivers: [
+            // 1. Primary Studio Actions
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppTokens.space16,
+                  AppTokens.space12,
+                  AppTokens.space16,
+                  AppTokens.space8,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: FilledButton.icon(
+                            onPressed: () => onSwitchTab(2),
+                            icon: const Icon(Icons.mic_rounded, size: 18),
+                            label: const Text('New Transcription'),
+                          ),
+                        ),
+                        const SizedBox(width: AppTokens.space8),
+                        Expanded(
+                          flex: 2,
+                          child: FilledButton.tonalIcon(
+                            onPressed: () => onSwitchTab(1),
+                            icon: const Icon(Icons.video_library_outlined, size: 18),
+                            label: const Text('Import'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppTokens.space8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => onSwitchTab(3),
+                            icon: const Icon(Icons.queue_play_next_rounded, size: 18),
+                            label: const Text('Batch Queue'),
+                          ),
+                        ),
+                        const SizedBox(width: AppTokens.space8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => context.push('/cloud-server'),
+                            icon: const Icon(Icons.dns_outlined, size: 18),
+                            label: Text(
+                              activeServerAsync.maybeWhen(
+                                data: (s) => s != null ? s.name : 'Cloud / Server',
+                                orElse: () => 'Cloud / Server',
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            ],
-          ),
+            ),
+
+            // 2. Continue Editing (Latest Project)
+            SliverToBoxAdapter(
+              child: projectsAsync.when(
+                data: (projects) {
+                  if (projects.isEmpty) return const SizedBox.shrink();
+                  final latest = projects.first;
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppTokens.space16,
+                      AppTokens.space16,
+                      AppTokens.space16,
+                      AppTokens.space4,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SectionHeader(title: 'Continue Editing'),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                          onTap: () => context.push('/editor/${latest.id}'),
+                          child: Container(
+                            padding: const EdgeInsets.all(AppTokens.space16),
+                            decoration: BoxDecoration(
+                              color: elevatedBg,
+                              borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                              border: Border.all(
+                                color: AppTokens.brandPrimary.withValues(alpha: 0.32),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 44,
+                                  height: 44,
+                                  decoration: BoxDecoration(
+                                    color: AppTokens.brandPrimary.withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                                  ),
+                                  child: const Icon(
+                                    Icons.play_arrow_rounded,
+                                    color: AppTokens.brandPrimaryLight,
+                                    size: 26,
+                                  ),
+                                ),
+                                const SizedBox(width: AppTokens.space12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        latest.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.titleMedium,
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${latest.cueCount} cues • ${latest.sourceLanguage.toUpperCase()}'
+                                        '${latest.targetLanguage != null ? ' → ${latest.targetLanguage!.toUpperCase()}' : ''}',
+                                        style: theme.textTheme.bodySmall,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const Icon(Icons.chevron_right_rounded),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+                loading: () => const SizedBox.shrink(),
+                error: (_, _) => const SizedBox.shrink(),
+              ),
+            ),
+
+            // 3. Recent Processing Activity (only when jobs exist)
+            SliverToBoxAdapter(
+              child: jobsAsync.maybeWhen(
+                data: (jobs) {
+                  if (jobs.isEmpty) return const SizedBox.shrink();
+                  final recentJobs = jobs.take(3).toList();
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppTokens.space16,
+                      AppTokens.space16,
+                      AppTokens.space16,
+                      0,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SectionHeader(
+                          title: 'Recent Activity',
+                          trailing: TextButton(
+                            onPressed: () => onSwitchTab(3),
+                            child: const Text('View Queue'),
+                          ),
+                        ),
+                        ...recentJobs.map((job) => _JobActivityRow(
+                              job: job,
+                              dividerColor: dividerColor,
+                              onTap: () => onSwitchTab(3),
+                            )),
+                      ],
+                    ),
+                  );
+                },
+                orElse: () => const SizedBox.shrink(),
+              ),
+            ),
+
+            // 4. Recent Projects
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppTokens.space16,
+                  AppTokens.space20,
+                  AppTokens.space16,
+                  AppTokens.space4,
+                ),
+                child: SectionHeader(
+                  title: 'Recent Projects',
+                  trailing: TextButton(
+                    onPressed: () => onSwitchTab(1),
+                    child: const Text('Library'),
+                  ),
+                ),
+              ),
+            ),
+            projectsAsync.when(
+              loading: () => const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.all(AppTokens.space24),
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+              ),
+              error: (err, _) => SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppTokens.space16),
+                  child: Text('Unable to load projects: $err'),
+                ),
+              ),
+              data: (projects) {
+                if (projects.isEmpty) {
+                  return SliverToBoxAdapter(
+                    child: StudioEmptyState(
+                      icon: Icons.subtitles_outlined,
+                      title: 'No subtitle projects yet',
+                      message:
+                          'Import a video or audio file from your Library or start a new transcription.',
+                      actionLabel: 'Start Transcription',
+                      onAction: () => onSwitchTab(2),
+                    ),
+                  );
+                }
+                final shown = projects.take(6).toList();
+                return SliverList.separated(
+                  itemCount: shown.length,
+                  separatorBuilder: (_, _) => Divider(
+                    height: 1,
+                    indent: AppTokens.space16,
+                    endIndent: AppTokens.space16,
+                    color: dividerColor,
+                  ),
+                  itemBuilder: (context, index) {
+                    final project = shown[index];
+                    return _ProjectListRow(
+                      project: project,
+                      onTap: () => context.push('/editor/${project.id}'),
+                      onDelete: () =>
+                          ref.read(projectsProvider.notifier).deleteProject(project.id),
+                    );
+                  },
+                );
+              },
+            ),
+
+            // 5. Installed AI Models & Storage Strip
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppTokens.space16,
+                  AppTokens.space24,
+                  AppTokens.space16,
+                  AppTokens.space32,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SectionHeader(title: 'Engine & Storage'),
+                    Material(
+                      color: elevatedBg,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                        side: BorderSide(color: dividerColor),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        children: [
+                          ListTile(
+                            leading: const Icon(Icons.memory_rounded),
+                            title: const Text('Whisper Speech Models'),
+                            subtitle: Text(
+                              modelsAsync.maybeWhen(
+                                data: (models) {
+                                  final installed =
+                                      models.where((m) => m.isInstalled).length;
+                                  return '$installed of ${models.length} models installed';
+                                },
+                                orElse: () => 'Checking local models...',
+                              ),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => context.push('/models'),
+                          ),
+                          Divider(height: 1, color: dividerColor),
+                          ListTile(
+                            leading: const Icon(Icons.translate_rounded),
+                            title: const Text('Translation Packs'),
+                            subtitle: Text(
+                              packsAsync.maybeWhen(
+                                data: (packs) {
+                                  final installed =
+                                      packs.where((p) => p.isInstalled).length;
+                                  return '$installed offline language packs ready';
+                                },
+                                orElse: () => 'Checking translation packs...',
+                              ),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => context.push('/language-packs'),
+                          ),
+                          Divider(height: 1, color: dividerColor),
+                          ListTile(
+                            leading: const Icon(Icons.sd_storage_outlined),
+                            title: const Text('Storage & Diagnostics'),
+                            subtitle: Text(
+                              diagAsync.maybeWhen(
+                                data: (d) =>
+                                    '${(d.internalFreeBytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB free • ${(d.totalRamBytes / (1024 * 1024)).round()} MB RAM • ${d.cpuArchitecture}',
+                                orElse: () => 'Inspect device capabilities',
+                              ),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => context.push('/diagnostics'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
-      data: (projects) {
-        final filtered = projects.where((p) {
-          if (_searchQuery.isEmpty) return true;
-          return p.name.toLowerCase().contains(_searchQuery.toLowerCase());
-        }).toList();
-
-        return RefreshIndicator(
-          onRefresh: () => ref.read(projectsProvider.notifier).loadProjects(),
-          child: ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            children: [
-              // Fast Quick Import Cards
-              _QuickActionBanner(
-                title: 'Transcribe Video / Audio',
-                subtitle: 'Offline Whisper speech recognition & auto-subtitles',
-                icon: Icons.auto_fix_high_rounded,
-                gradient: const [Color(0xFF6366F1), Color(0xFF8B5CF6)],
-                onTap: () => context.push('/new-project'),
-              ),
-              const SizedBox(height: 10),
-              _QuickActionBanner(
-                title: 'Translate Subtitles (SRT/VTT/ASS/TXT)',
-                subtitle: 'Offline neural translation with strict timestamp preservation',
-                icon: Icons.translate_rounded,
-                gradient: const [Color(0xFF0EA5E9), Color(0xFF2563EB)],
-                onTap: () => setState(() => _currentIndex = 1),
-              ),
-              const SizedBox(height: 16),
-
-              // Search Bar if projects exist
-              if (projects.isNotEmpty) ...[
-                TextField(
-                  controller: _searchController,
-                  decoration: InputDecoration(
-                    hintText: 'Search subtitle projects...',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear_rounded),
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() => _searchQuery = '');
-                            },
-                          )
-                        : null,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  ),
-                  onChanged: (val) => setState(() => _searchQuery = val.trim()),
-                ),
-                const SizedBox(height: 16),
-              ],
-
-              if (filtered.isEmpty) ...[
-                Padding(
-                  padding: const EdgeInsets.all(32),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        width: 72,
-                        height: 72,
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.primaryContainer.withAlpha(50),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.subtitles_off_rounded,
-                          size: 38,
-                          color: theme.colorScheme.primary,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        projects.isEmpty ? 'No Projects Yet' : 'No Matching Projects',
-                        style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        projects.isEmpty
-                            ? 'Import a video or audio file to transcribe speech with offline AI and export subtitles.'
-                            : 'Try a different search query.',
-                        style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
-                  ),
-                ),
-              ] else ...[
-                Padding(
-                  padding: const EdgeInsets.only(left: 4, bottom: 8),
-                  child: Text(
-                    'RECENT PROJECTS (${filtered.length})',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.8,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                ...filtered.map((project) => Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: _ModernProjectCard(project: project),
-                    )),
-              ],
-            ],
-          ),
-        );
-      },
     );
   }
 }
 
-class _QuickActionBanner extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final IconData icon;
-  final List<Color> gradient;
+class _JobActivityRow extends StatelessWidget {
+  final ProcessingJob job;
+  final Color dividerColor;
   final VoidCallback onTap;
 
-  const _QuickActionBanner({
-    required this.title,
-    required this.subtitle,
-    required this.icon,
-    required this.gradient,
+  const _JobActivityRow({
+    required this.job,
+    required this.dividerColor,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: gradient,
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: [
-          BoxShadow(
-            color: gradient.first.withAlpha(60),
-            blurRadius: 14,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-            child: Row(
+    final theme = Theme.of(context);
+    final pct = (job.progress.clamp(0.0, 1.0) * 100).round();
+    final isRunning = job.stage != JobStage.completed &&
+        job.stage != JobStage.failed &&
+        job.stage != JobStage.cancelled;
+
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppTokens.space8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withAlpha(45),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(icon, color: Colors.white, size: 24),
+                Icon(
+                  job.stage == JobStage.completed
+                      ? Icons.check_circle_outline_rounded
+                      : job.stage == JobStage.failed
+                          ? Icons.error_outline_rounded
+                          : Icons.sync_rounded,
+                  size: 18,
+                  color: job.stage == JobStage.completed
+                      ? AppTokens.success
+                      : job.stage == JobStage.failed
+                          ? AppTokens.danger
+                          : AppTokens.brandAccent,
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(width: AppTokens.space8),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
+                  child: Text(
+                    job.projectName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
-                const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white70, size: 14),
+                const SizedBox(width: AppTokens.space8),
+                Text(
+                  job.stage == JobStage.completed ? 'Done' : '$pct%',
+                  style: theme.textTheme.labelMedium,
+                ),
               ],
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ModernProjectCard extends ConsumerWidget {
-  final Project project;
-  const _ModernProjectCard({required this.project});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final dateFormat = DateFormat('MMM d, yyyy • HH:mm');
-
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => context.push('/editor/${project.id}'),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF6366F1).withAlpha(35),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Icon(
-                      project.mediaPath != null ? Icons.videocam_rounded : Icons.subtitles_rounded,
-                      color: const Color(0xFF818CF8),
-                      size: 24,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          project.name,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: -0.2,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          dateFormat.format(project.updatedAt),
-                          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
-                  ),
-                  PopupMenuButton<String>(
-                    icon: const Icon(Icons.more_horiz_rounded),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    onSelected: (val) {
-                      if (val == 'open') context.push('/editor/${project.id}');
-                      if (val == 'delete') _confirmDelete(context, ref);
-                    },
-                    itemBuilder: (context) => [
-                      const PopupMenuItem(
-                        value: 'open',
-                        child: Row(
-                          children: [
-                            Icon(Icons.edit_note_rounded, size: 20),
-                            SizedBox(width: 8),
-                            Text('Open Editor'),
-                          ],
-                        ),
-                      ),
-                      const PopupMenuItem(
-                        value: 'delete',
-                        child: Row(
-                          children: [
-                            Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
-                            SizedBox(width: 8),
-                            Text('Delete', style: TextStyle(color: Colors.redAccent)),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  _BadgePill(
-                    icon: Icons.subtitles_rounded,
-                    label: '${project.cueCount} Cues',
-                    color: const Color(0xFF6366F1),
-                  ),
-                  if (project.durationMs != null && project.durationMs! > 0)
-                    _BadgePill(
-                      icon: Icons.timer_outlined,
-                      label: TimestampUtils.formatDuration(project.durationMs!),
-                      color: const Color(0xFF06B6D4),
-                    ),
-                  _BadgePill(
-                    icon: Icons.mic_none_rounded,
-                    label: project.sourceLanguage.toUpperCase(),
-                    color: const Color(0xFF10B981),
-                  ),
-                  if (project.targetLanguage != null)
-                    _BadgePill(
-                      icon: Icons.translate_rounded,
-                      label: '→ ${project.targetLanguage!.toUpperCase()}',
-                      color: const Color(0xFF8B5CF6),
-                    ),
-                ],
+            if (isRunning) ...[
+              const SizedBox(height: 6),
+              LinearProgressIndicator(
+                value: job.progress > 0 ? job.progress.clamp(0.0, 1.0) : null,
+                minHeight: 3,
               ),
             ],
-          ),
+            const SizedBox(height: 4),
+            Text(
+              job.statusMessage ?? job.stage.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 6),
+            Divider(height: 1, color: dividerColor),
+          ],
         ),
-      ),
-    );
-  }
-
-  void _confirmDelete(BuildContext context, WidgetRef ref) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Project?'),
-        content: Text('Are you sure you want to delete "${project.name}" and all associated subtitles?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-            onPressed: () {
-              Navigator.pop(ctx);
-              ref.read(projectsProvider.notifier).deleteProject(project.id);
-            },
-            child: const Text('Delete'),
-          ),
-        ],
       ),
     );
   }
 }
 
-class _BadgePill extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final Color color;
+class _ProjectListRow extends StatelessWidget {
+  final Project project;
+  final VoidCallback onTap;
+  final VoidCallback onDelete;
 
-  const _BadgePill({
-    required this.icon,
-    required this.label,
-    required this.color,
+  const _ProjectListRow({
+    required this.project,
+    required this.onTap,
+    required this.onDelete,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withAlpha(30),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withAlpha(80), width: 1),
+    final theme = Theme.of(context);
+    final dateStr = DateFormat('MMM d, HH:mm').format(project.updatedAt);
+
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: AppTokens.space16,
+        vertical: AppTokens.space4,
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 13, color: color),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: color,
-            ),
-          ),
+      leading: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: AppTokens.brandPrimary.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+        ),
+        child: const Icon(
+          Icons.subtitles_outlined,
+          color: AppTokens.brandPrimaryLight,
+          size: 20,
+        ),
+      ),
+      title: Text(
+        project.name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Text(
+        '${project.cueCount} cues • ${project.sourceLanguage.toUpperCase()}'
+        '${project.targetLanguage != null ? ' → ${project.targetLanguage!.toUpperCase()}' : ''}'
+        ' • $dateStr',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.bodySmall,
+      ),
+      trailing: PopupMenuButton<String>(
+        onSelected: (v) {
+          if (v == 'open') onTap();
+          if (v == 'delete') onDelete();
+        },
+        itemBuilder: (_) => const [
+          PopupMenuItem(value: 'open', child: Text('Open Editor')),
+          PopupMenuItem(value: 'delete', child: Text('Delete Project')),
         ],
       ),
+      onTap: onTap,
     );
   }
 }

@@ -35,7 +35,7 @@ class AppDatabase {
 
     return await openDatabase(
       dbPath,
-      version: 4,
+      version: 5,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
         await db.rawQuery('PRAGMA journal_mode = WAL');
@@ -63,6 +63,12 @@ class AppDatabase {
           await _safeAlter(db, 'ALTER TABLE processing_jobs ADD COLUMN paused_at_chunk INTEGER');
 
           await _createV4Tables(db);
+        }
+        if (oldVersion < 5) {
+          await _safeAlter(db, 'ALTER TABLE processing_jobs ADD COLUMN remote_job_id TEXT');
+          await _safeAlter(db, 'ALTER TABLE processing_jobs ADD COLUMN remote_server_id TEXT');
+          await _safeAlter(db, 'ALTER TABLE processing_jobs ADD COLUMN upload_progress REAL');
+          await _createV5Tables(db);
         }
       },
       onCreate: (db, version) async {
@@ -142,7 +148,10 @@ class AppDatabase {
             execution_mode TEXT DEFAULT 'local',
             performance_profile TEXT DEFAULT 'balanced',
             rtf REAL,
-            paused_at_chunk INTEGER
+            paused_at_chunk INTEGER,
+            remote_job_id TEXT,
+            remote_server_id TEXT,
+            upload_progress REAL
           )
         ''');
 
@@ -158,6 +167,7 @@ class AppDatabase {
         ''');
 
         await _createV4Tables(db);
+        await _createV5Tables(db);
       },
     );
   }
@@ -209,6 +219,109 @@ class AppDatabase {
         created_at TEXT NOT NULL
       )
     ''');
+  }
+
+  Future<void> _createV5Tables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS granted_folders (
+        uri TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        added_at TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS recent_media_items (
+        uri TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        media_type TEXT NOT NULL,
+        mime_type TEXT,
+        size_bytes INTEGER,
+        duration_ms INTEGER,
+        width INTEGER,
+        height INTEGER,
+        folder_name TEXT,
+        last_accessed_at TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS language_catalogue_cache (
+        id TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL,
+        version TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    ''');
+  }
+
+  // --- GRANTED FOLDERS & MEDIA LIBRARY ---
+  Future<void> saveGrantedFolder(String uri, String displayName) async {
+    final db = await database;
+    await db.insert(
+      'granted_folders',
+      {
+        'uri': uri,
+        'display_name': displayName,
+        'added_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getGrantedFolders() async {
+    final db = await database;
+    return await db.query('granted_folders', orderBy: 'added_at DESC');
+  }
+
+  Future<void> removeGrantedFolder(String uri) async {
+    final db = await database;
+    await db.delete('granted_folders', where: 'uri = ?', whereArgs: [uri]);
+  }
+
+  Future<void> recordRecentMediaItem(Map<String, dynamic> item) async {
+    final db = await database;
+    await db.insert(
+      'recent_media_items',
+      {
+        'uri': item['uri'],
+        'name': item['name'],
+        'media_type': item['mediaType'] ?? 'video',
+        'mime_type': item['mimeType'],
+        'size_bytes': item['sizeBytes'] ?? 0,
+        'duration_ms': item['durationMs'],
+        'width': item['width'],
+        'height': item['height'],
+        'folder_name': item['folderName'],
+        'last_accessed_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getRecentMediaItems({int limit = 40}) async {
+    final db = await database;
+    return await db.query('recent_media_items', orderBy: 'last_accessed_at DESC', limit: limit);
+  }
+
+  Future<void> saveLanguageCatalogueCache(String id, String payloadJson, String version) async {
+    final db = await database;
+    await db.insert(
+      'language_catalogue_cache',
+      {
+        'id': id,
+        'payload_json': payloadJson,
+        'version': version,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<Map<String, dynamic>?> getLanguageCatalogueCache(String id) async {
+    final db = await database;
+    final rows = await db.query('language_catalogue_cache', where: 'id = ?', whereArgs: [id], limit: 1);
+    return rows.isEmpty ? null : rows.first;
   }
 
   // --- PROJECTS ---

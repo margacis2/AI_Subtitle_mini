@@ -90,6 +90,9 @@ class ProcessingJob extends Equatable {
   final PerformanceProfile performanceProfile;
   final double? rtf;
   final int? pausedAtChunk;
+  final String? remoteJobId;
+  final String? remoteServerId;
+  final double? uploadProgress;
 
   const ProcessingJob({
     required this.id,
@@ -116,7 +119,13 @@ class ProcessingJob extends Equatable {
     this.performanceProfile = PerformanceProfile.balanced,
     this.rtf,
     this.pausedAtChunk,
+    this.remoteJobId,
+    this.remoteServerId,
+    this.uploadProgress,
   });
+
+  String get projectName => title;
+  String? get statusMessage => currentStep;
 
   String? get formattedElapsed => _fmtSecs(elapsedSeconds);
   String? get formattedEta => _fmtSecs(etaSeconds);
@@ -164,6 +173,9 @@ class ProcessingJob extends Equatable {
     PerformanceProfile? performanceProfile,
     double? rtf,
     int? pausedAtChunk,
+    String? remoteJobId,
+    String? remoteServerId,
+    double? uploadProgress,
   }) {
     return ProcessingJob(
       id: id ?? this.id,
@@ -190,6 +202,9 @@ class ProcessingJob extends Equatable {
       performanceProfile: performanceProfile ?? this.performanceProfile,
       rtf: rtf ?? this.rtf,
       pausedAtChunk: pausedAtChunk ?? this.pausedAtChunk,
+      remoteJobId: remoteJobId ?? this.remoteJobId,
+      remoteServerId: remoteServerId ?? this.remoteServerId,
+      uploadProgress: uploadProgress ?? this.uploadProgress,
     );
   }
 
@@ -219,6 +234,9 @@ class ProcessingJob extends Equatable {
       'performance_profile': performanceProfile.name,
       'rtf': rtf,
       'paused_at_chunk': pausedAtChunk,
+      'remote_job_id': remoteJobId,
+      'remote_server_id': remoteServerId,
+      'upload_progress': uploadProgress,
     };
   }
 
@@ -255,6 +273,9 @@ class ProcessingJob extends Equatable {
       performanceProfile: PerformanceProfile.fromName(map['performance_profile'] as String?),
       rtf: (map['rtf'] as num?)?.toDouble(),
       pausedAtChunk: map['paused_at_chunk'] as int?,
+      remoteJobId: map['remote_job_id'] as String?,
+      remoteServerId: map['remote_server_id'] as String?,
+      uploadProgress: (map['upload_progress'] as num?)?.toDouble(),
     );
   }
 
@@ -284,5 +305,8 @@ class ProcessingJob extends Equatable {
         performanceProfile,
         rtf,
         pausedAtChunk,
+        remoteJobId,
+        remoteServerId,
+        uploadProgress,
       ];
 }

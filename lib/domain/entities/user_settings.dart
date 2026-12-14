@@ -1,6 +1,21 @@
 import 'package:flutter/material.dart';
 import 'performance_profile.dart';
 
+enum AppThemeStyle {
+  studio('Material Studio'),
+  liquidGlass('Liquid Glass (Glossy)');
+
+  final String displayName;
+  const AppThemeStyle(this.displayName);
+
+  static AppThemeStyle fromName(String? name) {
+    return AppThemeStyle.values.firstWhere(
+      (e) => e.name == name,
+      orElse: () => AppThemeStyle.liquidGlass,
+    );
+  }
+}
+
 enum CensorMaskType {
   none,
   partial,
@@ -38,6 +53,9 @@ class UserSettings {
   final bool normalizeAudio;
   final bool sequentialBatchOnly;
   final String? customModelDirectory;
+  final String appLocaleCode;
+  final bool hasSelectedAppLanguage;
+  final AppThemeStyle themeStyle;
 
   const UserSettings({
     this.themeMode = ThemeMode.dark,
@@ -56,6 +74,9 @@ class UserSettings {
     this.normalizeAudio = true,
     this.sequentialBatchOnly = true,
     this.customModelDirectory,
+    this.appLocaleCode = 'en',
+    this.hasSelectedAppLanguage = false,
+    this.themeStyle = AppThemeStyle.liquidGlass,
   });
 
   UserSettings copyWith({
@@ -77,6 +98,9 @@ class UserSettings {
     bool? sequentialBatchOnly,
     String? customModelDirectory,
     bool clearCustomModelDir = false,
+    String? appLocaleCode,
+    bool? hasSelectedAppLanguage,
+    AppThemeStyle? themeStyle,
   }) {
     return UserSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -95,6 +119,9 @@ class UserSettings {
       normalizeAudio: normalizeAudio ?? this.normalizeAudio,
       sequentialBatchOnly: sequentialBatchOnly ?? this.sequentialBatchOnly,
       customModelDirectory: clearCustomModelDir ? null : (customModelDirectory ?? this.customModelDirectory),
+      appLocaleCode: appLocaleCode ?? this.appLocaleCode,
+      hasSelectedAppLanguage: hasSelectedAppLanguage ?? this.hasSelectedAppLanguage,
+      themeStyle: themeStyle ?? this.themeStyle,
     );
   }
 
@@ -116,6 +143,9 @@ class UserSettings {
       'normalizeAudio': normalizeAudio ? 1 : 0,
       'sequentialBatchOnly': sequentialBatchOnly ? 1 : 0,
       'customModelDirectory': customModelDirectory,
+      'appLocaleCode': appLocaleCode,
+      'hasSelectedAppLanguage': hasSelectedAppLanguage ? 1 : 0,
+      'themeStyle': themeStyle.name,
     };
   }
 
@@ -150,6 +180,9 @@ class UserSettings {
       normalizeAudio: map['normalizeAudio'] == null ? true : (map['normalizeAudio'] == 1 || map['normalizeAudio'] == true),
       sequentialBatchOnly: map['sequentialBatchOnly'] == null ? true : (map['sequentialBatchOnly'] == 1 || map['sequentialBatchOnly'] == true),
       customModelDirectory: map['customModelDirectory'] as String?,
+      appLocaleCode: (map['appLocaleCode'] as String?) ?? 'en',
+      hasSelectedAppLanguage: map['hasSelectedAppLanguage'] == 1 || map['hasSelectedAppLanguage'] == true,
+      themeStyle: AppThemeStyle.fromName(map['themeStyle'] as String?),
     );
   }
 }

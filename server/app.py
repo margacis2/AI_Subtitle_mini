@@ -1,24 +1,32 @@
 """Optional self-hosted AI Subtitle Mini 2.0 inference server.
 
 Supports Faster-Whisper (CTranslate2 GPU/CPU) and optional HuggingFace/CTranslate2
-translation for PC, LAN, Termux, or Google Colab sessions.
+translation for Windows, Linux, Termux (CPU), or Google Colab temporary sessions.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import tempfile
-from typing import List, Optional
+import threading
+import time
+import uuid
+from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 app = FastAPI(title="AI Subtitle Mini 2.0 Remote Server", version="2.0.0")
 
 API_TOKEN = os.environ.get("AISUB_API_TOKEN", "").strip()
 DEFAULT_WHISPER_MODEL = os.environ.get("AISUB_WHISPER_MODEL", "small")
-_whisper_cache = {}
-_translator_cache = {}
+_whisper_cache: Dict[str, Any] = {}
+_translator_cache: Dict[str, Any] = {}
+_jobs: Dict[str, Dict[str, Any]] = {}
+_jobs_lock = threading.Lock()
 
 
 def _detect_device() -> tuple[str, str]:
@@ -59,6 +67,7 @@ class TranslateRequest(BaseModel):
     model: str = "default"
 
 
+@app.get("/health")
 @app.get("/api/v1/health")
 def health(_: None = Depends(_verify_auth)):
     device, compute_type = _detect_device()
@@ -67,6 +76,28 @@ def health(_: None = Depends(_verify_auth)):
         "version": "2.0.0",
         "device": f"{device} ({compute_type})",
         "models": ["tiny", "base", "small", "medium", "large-v3"],
+    }
+
+
+@app.get("/v1/capabilities")
+def capabilities(_: None = Depends(_verify_auth)):
+    device, compute_type = _detect_device()
+    translation_available = False
+    try:
+        import transformers  # type: ignore # noqa: F401
+
+        translation_available = True
+    except Exception:
+        translation_available = False
+
+    return {
+        "version": "2.0.0",
+        "device": f"{device} ({compute_type})",
+        "async_jobs": True,
+        "sse_events": True,
+        "transcription_models": ["tiny", "base", "small", "medium", "large-v3"],
+        "translation_supported": translation_available,
+        "max_upload_mb": 2048,
     }
 
 
@@ -79,6 +110,164 @@ def list_models(_: None = Depends(_verify_auth)):
             for m in ["tiny", "base", "small", "medium", "large-v3"]
         ],
     }
+
+
+def _run_transcription_job(job_id: str, tmp_path: str, model: str, language: Optional[str]) -> None:
+    try:
+        with _jobs_lock:
+            _jobs[job_id]["status"] = "transcribing"
+            _jobs[job_id]["message"] = f"Loading Whisper ({model})..."
+
+        whisper = _get_whisper_model(model)
+        lang_arg = None if (not language or language == "auto") else language
+        segments_iter, info = whisper.transcribe(
+            tmp_path,
+            language=lang_arg,
+            vad_filter=True,
+        )
+
+        duration = float(getattr(info, "duration", 0.0) or 0.0)
+        segments: List[Dict[str, Any]] = []
+        full_text_parts: List[str] = []
+
+        for seg in segments_iter:
+            with _jobs_lock:
+                if _jobs[job_id].get("cancel_requested"):
+                    _jobs[job_id]["status"] = "cancelled"
+                    _jobs[job_id]["message"] = "Cancelled by client"
+                    return
+
+            text = seg.text.strip()
+            if not text:
+                continue
+            full_text_parts.append(text)
+            segments.append(
+                {
+                    "start": seg.start,
+                    "end": seg.end,
+                    "start_ms": int(round(seg.start * 1000)),
+                    "end_ms": int(round(seg.end * 1000)),
+                    "text": text,
+                }
+            )
+            progress = min(0.99, (seg.end / duration)) if duration > 0 else 0.5
+            with _jobs_lock:
+                _jobs[job_id]["progress"] = round(progress, 4)
+                _jobs[job_id]["segments_count"] = len(segments)
+                _jobs[job_id]["message"] = f"Transcribed {len(segments)} segments..."
+
+        with _jobs_lock:
+            _jobs[job_id]["status"] = "completed"
+            _jobs[job_id]["progress"] = 1.0
+            _jobs[job_id]["message"] = "Completed"
+            _jobs[job_id]["result"] = {
+                "language": getattr(info, "language", lang_arg or "auto"),
+                "text": " ".join(full_text_parts),
+                "segments": segments,
+            }
+    except Exception as exc:
+        with _jobs_lock:
+            _jobs[job_id]["status"] = "failed"
+            _jobs[job_id]["error"] = str(exc)
+            _jobs[job_id]["message"] = f"Failed: {exc}"
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+@app.post("/v1/jobs")
+async def create_job(
+    file: UploadFile = File(...),
+    model: str = Form(default=DEFAULT_WHISPER_MODEL),
+    language: Optional[str] = Form(default=None),
+    _: None = Depends(_verify_auth),
+):
+    suffix = os.path.splitext(file.filename or "audio.wav")[1] or ".wav"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        tmp_path = tmp.name
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            tmp.write(chunk)
+
+    job_id = str(uuid.uuid4())
+    with _jobs_lock:
+        _jobs[job_id] = {
+            "job_id": job_id,
+            "status": "queued",
+            "progress": 0.0,
+            "segments_count": 0,
+            "message": "Queued on server",
+            "cancel_requested": False,
+            "created_at": time.time(),
+            "result": None,
+            "error": None,
+        }
+
+    worker = threading.Thread(
+        target=_run_transcription_job,
+        args=(job_id, tmp_path, model, language),
+        daemon=True,
+    )
+    worker.start()
+
+    return {"job_id": job_id, "status": "queued"}
+
+
+@app.get("/v1/jobs/{job_id}")
+def get_job(job_id: str, _: None = Depends(_verify_auth)):
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        return dict(job)
+
+
+@app.get("/v1/jobs/{job_id}/events")
+async def stream_job_events(job_id: str, _: None = Depends(_verify_auth)):
+    with _jobs_lock:
+        if job_id not in _jobs:
+            raise HTTPException(status_code=404, detail="Job not found")
+
+    async def event_gen():
+        last_payload = None
+        while True:
+            with _jobs_lock:
+                job = dict(_jobs[job_id])
+            payload = json.dumps(
+                {
+                    "job_id": job["job_id"],
+                    "status": job["status"],
+                    "progress": job["progress"],
+                    "segments_count": job["segments_count"],
+                    "message": job["message"],
+                    "error": job["error"],
+                }
+            )
+            if payload != last_payload:
+                yield f"data: {payload}\n\n"
+                last_payload = payload
+            if job["status"] in ("completed", "failed", "cancelled"):
+                break
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(event_gen(), media_type="text/event-stream")
+
+
+@app.post("/v1/jobs/{job_id}/cancel")
+def cancel_job(job_id: str, _: None = Depends(_verify_auth)):
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        job["cancel_requested"] = True
+        if job["status"] == "queued":
+            job["status"] = "cancelled"
+        return {"job_id": job_id, "status": job["status"], "cancel_requested": True}
 
 
 @app.post("/api/v1/transcribe")
@@ -138,6 +327,7 @@ async def transcribe(
                 pass
 
 
+@app.post("/v1/translate")
 @app.post("/api/v1/translate")
 def translate(req: TranslateRequest, _: None = Depends(_verify_auth)):
     if not req.texts:
@@ -150,7 +340,7 @@ def translate(req: TranslateRequest, _: None = Depends(_verify_auth)):
     except ImportError as exc:
         raise HTTPException(
             status_code=501,
-            detail="transformers package not installed on server for /api/v1/translate",
+            detail="transformers package not installed on server for /v1/translate",
         ) from exc
 
     model_id = (
