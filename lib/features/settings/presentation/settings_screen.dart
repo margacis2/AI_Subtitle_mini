@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../domain/entities/performance_profile.dart';
@@ -276,38 +279,147 @@ class SettingsScreen extends ConsumerWidget {
                     onTap: () => context.push('/app-language'),
                   ),
                   const Divider(height: 20),
-                  DropdownButtonFormField<AppThemeStyle>(
-                    initialValue: settings.themeStyle,
+                  DropdownButtonFormField<AppBrightnessPreference>(
+                    initialValue: settings.brightnessPreference,
                     decoration: const InputDecoration(
-                      labelText: 'Visual Style',
+                      labelText: 'Theme Brightness',
                       border: OutlineInputBorder(),
                     ),
-                    items: AppThemeStyle.values
-                        .map((s) => DropdownMenuItem(value: s, child: Text(s.displayName)))
+                    items: AppBrightnessPreference.values
+                        .map((b) => DropdownMenuItem(value: b, child: Text(b.displayName)))
                         .toList(),
                     onChanged: (val) {
-                      if (val != null) notifier.setThemeStyle(val);
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<ThemeMode>(
-                    initialValue: settings.themeMode,
-                    decoration: const InputDecoration(
-                      labelText: 'Brightness Mode',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: ThemeMode.dark, child: Text('Dark Mode (Recommended)')),
-                      DropdownMenuItem(value: ThemeMode.light, child: Text('Light Mode')),
-                      DropdownMenuItem(value: ThemeMode.system, child: Text('Follow System Theme')),
-                    ],
-                    onChanged: (val) {
-                      if (val != null) notifier.setThemeMode(val);
+                      if (val != null) notifier.setBrightnessPreference(val);
                     },
                   ),
                 ],
               ),
             ),
+          ),
+          const SizedBox(height: 16),
+
+          // 6. ABOUT
+          _buildHeader(theme, 'ABOUT'),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.info_outline_rounded),
+              title: const Text('About AI Subtitle Mini'),
+              subtitle: const Text('v2.0.2 • GitHub: @margacis2'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => _showAboutDialog(context),
+            ),
+          ),
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
+  }
+
+  void _showAboutDialog(BuildContext context) {
+    final theme = Theme.of(context);
+    const repoUrl = 'https://github.com/margacis2/AI_Subtitle_mini';
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.subtitles_rounded),
+            SizedBox(width: 10),
+            Expanded(child: Text('AI Subtitle Mini')),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Version 2.0.2',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: theme.colorScheme.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'AI Subtitle Mini is an open-source Android subtitle studio powered by on-device Whisper AI (whisper.cpp), offline NLLB-200 & online subtitle translation, a synchronized Media3 video editor, and optional Colab/Kaggle/remote GPU workflows.',
+              ),
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'GitHub ID: margacis2',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      repoUrl,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Note: This app still has too many bugs — if you are interested, please help fix them and contribute on GitHub!',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(const ClipboardData(text: repoUrl));
+              Navigator.of(ctx).pop();
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('GitHub URL copied to clipboard')),
+              );
+            },
+            child: const Text('Copy URL'),
+          ),
+          FilledButton.icon(
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              try {
+                if (Platform.isAndroid) {
+                  await const MethodChannel('com.aisubtitle/hardware')
+                      .invokeMethod('openExternalUrl', {'url': repoUrl});
+                } else if (Platform.isWindows) {
+                  await Process.run('cmd', ['/c', 'start', '', repoUrl]);
+                } else if (Platform.isLinux) {
+                  await Process.run('xdg-open', [repoUrl]);
+                } else if (Platform.isMacOS) {
+                  await Process.run('open', [repoUrl]);
+                }
+              } catch (_) {
+                await Clipboard.setData(const ClipboardData(text: repoUrl));
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('GitHub URL copied to clipboard'),
+                    ),
+                  );
+                }
+              }
+            },
+            icon: const Icon(Icons.open_in_new_rounded, size: 18),
+            label: const Text('Open GitHub'),
           ),
         ],
       ),

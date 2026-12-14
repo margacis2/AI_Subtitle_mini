@@ -214,81 +214,37 @@ class AppTheme {
     );
   }
 
-  /// Glossy Apple Liquid Glass inspired dark theme: translucent frosted surfaces,
-  /// specular hairline borders, and pill-shaped glass controls.
-  static ThemeData get liquidGlassDarkTheme {
+  /// True AMOLED Black Material 3 dark theme for OLED battery savings.
+  static ThemeData get amoledDarkTheme {
     final base = darkTheme;
     return base.copyWith(
-      scaffoldBackgroundColor: const Color(0xFF070B14),
+      scaffoldBackgroundColor: Colors.black,
+      colorScheme: base.colorScheme.copyWith(
+        surface: const Color(0xFF060608),
+        surfaceContainerHighest: const Color(0xFF121216),
+      ),
+      appBarTheme: base.appBarTheme.copyWith(
+        backgroundColor: Colors.black,
+      ),
+      navigationBarTheme: base.navigationBarTheme.copyWith(
+        backgroundColor: const Color(0xFF08080A),
+      ),
       cardTheme: CardThemeData(
-        color: Colors.white.withValues(alpha: 0.07),
+        color: const Color(0xFF0A0A0E),
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.16), width: 1),
+          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+          side: const BorderSide(color: Color(0xFF1F2430), width: 1),
         ),
       ),
-      appBarTheme: base.appBarTheme.copyWith(
-        backgroundColor: const Color(0xFF090E1A).withValues(alpha: 0.84),
+      dialogTheme: const DialogThemeData(
+        backgroundColor: Color(0xFF0C0C10),
       ),
-      navigationBarTheme: base.navigationBarTheme.copyWith(
-        backgroundColor: Colors.white.withValues(alpha: 0.08),
-        indicatorColor: AppTokens.brandAccent.withValues(alpha: 0.25),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          backgroundColor: AppTokens.brandPrimaryLight,
-          foregroundColor: Colors.white,
-          minimumSize: const Size(48, 46),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-        ),
-      ),
-      inputDecorationTheme: base.inputDecorationTheme.copyWith(
-        fillColor: Colors.white.withValues(alpha: 0.06),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
-        ),
-      ),
-    );
-  }
-
-  /// Glossy Apple Liquid Glass inspired light theme.
-  static ThemeData get liquidGlassLightTheme {
-    final base = lightTheme;
-    return base.copyWith(
-      scaffoldBackgroundColor: const Color(0xFFF1F5FC),
-      cardTheme: CardThemeData(
-        color: Colors.white.withValues(alpha: 0.72),
-        elevation: 0,
-        margin: EdgeInsets.zero,
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: Color(0xFF0A0A0E),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.85), width: 1.2),
-        ),
-      ),
-      appBarTheme: base.appBarTheme.copyWith(
-        backgroundColor: Colors.white.withValues(alpha: 0.72),
-      ),
-      navigationBarTheme: base.navigationBarTheme.copyWith(
-        backgroundColor: Colors.white.withValues(alpha: 0.78),
-        indicatorColor: AppTokens.brandPrimary.withValues(alpha: 0.16),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          backgroundColor: AppTokens.brandPrimary,
-          foregroundColor: Colors.white,
-          minimumSize: const Size(48, 46),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
       ),
     );

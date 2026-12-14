@@ -192,42 +192,77 @@ class _StudioVideoPlayerState extends State<StudioVideoPlayer> {
 
               // Live Subtitle Overlay
               if (_showSubtitles)
-                ValueListenableBuilder<int>(
-                  valueListenable: widget.playheadMs,
-                  builder: (context, posMs, _) {
-                    final activeCue = widget.activeCueAt(posMs);
-                    if (activeCue == null) return const SizedBox.shrink();
-                    return Align(
-                      alignment: widget.style.alignment.alignment,
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 46),
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: widget.style.backgroundColor,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          activeCue.text,
-                          textAlign: widget.style.alignment.textAlign,
-                          style: TextStyle(
-                            fontFamily: widget.style.fontFamily,
-                            fontSize: widget.isLandscape
-                                ? (widget.style.fontSize * 1.1)
-                                : widget.style.fontSize,
-                            fontWeight:
-                                widget.style.isBold ? FontWeight.bold : FontWeight.normal,
-                            fontStyle:
-                                widget.style.isItalic ? FontStyle.italic : FontStyle.normal,
-                            color: widget.style.textColor,
-                            shadows: [
-                              Shadow(
-                                color: widget.style.outlineColor,
-                                blurRadius: widget.style.outlineWidth * 2,
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final boxW = constraints.maxWidth;
+                    final boxH = constraints.maxHeight;
+                    final isPortraitVideo = aspectRatio < 1.0;
+                    final widthScale = (boxW / 380.0).clamp(
+                      0.45,
+                      widget.isFullscreen ? 0.95 : 0.78,
+                    );
+                    final effectiveFontSize = (widget.style.fontSize *
+                            (widget.isLandscape ? 1.05 : widthScale))
+                        .clamp(9.5, isPortraitVideo ? 15.0 : 22.0);
+                    final hMargin = (boxW * 0.05).clamp(6.0, 20.0);
+                    final vMargin = widget.isFullscreen
+                        ? (boxH * 0.10).clamp(16.0, 44.0)
+                        : (boxH * 0.14).clamp(10.0, 36.0);
+
+                    return ValueListenableBuilder<int>(
+                      valueListenable: widget.playheadMs,
+                      builder: (context, posMs, _) {
+                        final activeCue = widget.activeCueAt(posMs);
+                        if (activeCue == null) return const SizedBox.shrink();
+                        return Align(
+                          alignment: widget.style.alignment.alignment,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: boxW * 0.92,
+                              maxHeight: boxH * 0.34,
+                            ),
+                            child: Container(
+                              margin: EdgeInsets.symmetric(
+                                horizontal: hMargin,
+                                vertical: vMargin,
                               ),
-                            ],
+                              padding: EdgeInsets.symmetric(
+                                horizontal: isPortraitVideo ? 8 : 10,
+                                vertical: isPortraitVideo ? 3 : 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: widget.style.backgroundColor,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                activeCue.text,
+                                textAlign: widget.style.alignment.textAlign,
+                                maxLines: isPortraitVideo ? 3 : 4,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontFamily: widget.style.fontFamily,
+                                  fontSize: effectiveFontSize,
+                                  height: 1.25,
+                                  fontWeight: widget.style.isBold
+                                      ? FontWeight.bold
+                                      : FontWeight.normal,
+                                  fontStyle: widget.style.isItalic
+                                      ? FontStyle.italic
+                                      : FontStyle.normal,
+                                  color: widget.style.textColor,
+                                  shadows: [
+                                    Shadow(
+                                      color: widget.style.outlineColor,
+                                      blurRadius:
+                                          widget.style.outlineWidth * 2,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     );
                   },
                 ),

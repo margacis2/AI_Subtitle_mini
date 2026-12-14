@@ -1,17 +1,17 @@
-# AI Subtitle Mini 2.0
+# AI Subtitle Mini 2.0.2
 
 <p align="center">
-  <img src="assets/images/app_logo.png" width="120" alt="AI Subtitle Mini 2.0 logo" />
+  <img src="assets/images/app_logo.png" width="120" alt="AI Subtitle Mini 2.0.2 logo" />
 </p>
 
 <h3 align="center">Hybrid Native Android Subtitle Studio — Flutter · C++17 · Rust · Kotlin</h3>
 
 <p align="center">
-  On-device Whisper AI transcription, offline &amp; free online subtitle translation, synchronized Media3 video editing, SAF/MediaStore file browsing, and optional Cloud/User-Hosted GPU server inference.
+  On-device Whisper AI transcription, verified offline NLLB-200 &amp; free online subtitle translation, synchronized Media3 video editing, SAF/MediaStore file browsing, Cloud/Kaggle/Colab workflows, and optional User-Hosted GPU server inference.
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-2.0.0-6366F1" alt="Version 2.0.0" />
+  <img src="https://img.shields.io/badge/Version-2.0.2-6366F1" alt="Version 2.0.2" />
   <img src="https://img.shields.io/badge/Flutter-Dart-02569B?logo=flutter" alt="Flutter" />
   <img src="https://img.shields.io/badge/Native-C%2B%2B17_whisper.cpp-00599C" alt="C++17 whisper.cpp" />
   <img src="https://img.shields.io/badge/Orchestrator-Rust-DEA584" alt="Rust" />
@@ -29,13 +29,18 @@
 
 ---
 
-## What's New in 2.0.0
+## What's New in 2.0.2
 
+- **Unified Material 3 Theme System**: Four independent brightness modes (**System Default**, **Light**, **Dark**, **AMOLED Pure Black `#000000`**) applied globally across all screens, dialogs, bottom sheets, and navigation without requiring a restart (removed Liquid Glass and separate Material UI toggles).
+- **Verified Offline NLLB-200 Translation**: Fixed Hugging Face LFS tokenizer download, `eosTokenId=2` decoder start, empty `past_key_values` fallback, and searchable Source & Target language selectors supporting 25+ languages (`EN → TA`, `TA → EN`, `EN → HI`, `EN → FR`, `EN → JA`, `EN → KO`, etc.) with cue-level fault recovery.
+- **Segmented Parallel Downloader (`SegmentedDownloader`)**: Unified 3-part concurrent HTTP Range downloader (with single-stream fallback) for Whisper models and offline translation packs, reporting real MB/s speed, ETA, active/completed parts, and pause/resume/recovery.
+- **Cloud, Notebook & Browser Transcription**: Dedicated Cloud Transcription hub with **Google Colab** (`colab/AI_Subtitle_Mini_2_Colab.ipynb`), **Kaggle Notebooks** (`kaggle/AI_Subtitle_Mini_2_Kaggle.ipynb`), external browser tools (`EarScribe`, `Whisper Web`, `Whisper Online`, `SoundTools`), and unified SRT/VTT import.
+- **Desktop Mouse & Scroll Support**: Global `AppDesktopScrollBehavior` with mouse-wheel, trackpad, visible scrollbars, and `DesktopResponsiveBody` width constraints.
 - **Hybrid Native Engine**:
   - **C++17 (`whisper.cpp`)**: Local speech recognition with ARM64 NEON optimization, VAD silence skipping, chunked processing, and cached model loading (`tiny`, `base`, `small`, `medium`, quantized `Q5_1`/`INT8`).
   - **Rust (`libai_sub_rust.so`)**: Memory-safe batch queue scheduling, adaptive thermal/battery policies, SHA-256 verification, and crash recovery.
   - **Kotlin**: MediaStore indexing, Storage Access Framework (`ACTION_OPEN_DOCUMENT` / `ACTION_OPEN_DOCUMENT_TREE` with persistable permissions), `content://` URI materialization, Android Keystore-backed secret storage, foreground service, and thermal/RAM diagnostics.
-  - **Flutter + Riverpod + GoRouter**: Adaptive 5-tab Studio Shell (`Home`, `Library`, `Create`, `Processing`, `Settings`) with **Liquid Glass (Glossy)** and **Material Studio** themes, dark/light modes, warm route transitions, and first-launch App Language selection.
+  - **Flutter + Riverpod + GoRouter**: Adaptive 5-tab Studio Shell (`Home`, `Library`, `Create`, `Processing`, `Settings`), warm route transitions, and first-launch App Language selection.
 - **In-App Media Library**: Browse device videos (with thumbnails, duration, resolution), audio files, subtitle files (`SRT`, `VTT`, `ASS`, `TXT`), and SAF-granted folders with search, sort, filters, grid/list view, and multi-select batch queuing.
 - **Rebuilt Video Player (`StudioVideoPlayer`)**: Backed by AndroidX Media3 ExoPlayer (`video_player`), supporting both file paths and `content://` URIs, `-5s`/`+5s` seek, `0.5x`–`2.0x` playback speed, mute toggle, subtitle CC visibility toggle, buffering/error retry UI, immersive fullscreen, and isolated playhead updates.
 - **Genuine Weighted Real-Time Progress**: Event-driven `PipelineProgressTracker` across inspection, FFmpeg extraction, Whisper chunks, translation cues, and subtitle formatting — no hardcoded stage jumps.
@@ -94,4 +99,7 @@ flutter build apk --release --split-per-abi
 ```
 
 For optional PC/LAN/Colab remote GPU inference setup, see [docs/SERVER_SETUP_GUIDE.md](docs/SERVER_SETUP_GUIDE.md).  
-For the full v2.0 verification and test matrix, see [docs/UX_REPAIR_REPORT.md](docs/UX_REPAIR_REPORT.md).
+For 2.0.2 implementation details, cloud provider research, and real-device test results, see:
+- [IMPLEMENTATION_REPORT.md](IMPLEMENTATION_REPORT.md)
+- [CLOUD_PROVIDER_COMPARISON.md](CLOUD_PROVIDER_COMPARISON.md)
+- [DEVICE_TEST_REPORT.md](DEVICE_TEST_REPORT.md)

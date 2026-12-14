@@ -40,17 +40,37 @@ class OnnxTranslationEngine {
   factory OnnxTranslationEngine() => _instance;
   OnnxTranslationEngine._internal();
 
-  static const Map<String, String> _nllbLangCodes = {
+  static const Map<String, String> nllbLangCodes = {
     'en': 'eng_Latn',
     'ta': 'tam_Taml',
     'hi': 'hin_Deva',
+    'te': 'tel_Telu',
+    'ml': 'mal_Mlym',
+    'kn': 'kan_Knda',
+    'bn': 'ben_Beng',
+    'mr': 'mar_Deva',
+    'gu': 'guj_Gujr',
+    'pa': 'pan_Guru',
+    'ur': 'urd_Arab',
+    'fr': 'fra_Latn',
+    'de': 'deu_Latn',
+    'es': 'spa_Latn',
+    'pt': 'por_Latn',
+    'it': 'ita_Latn',
+    'ru': 'rus_Cyrl',
+    'ar': 'arb_Arab',
+    'tr': 'tur_Latn',
     'ja': 'jpn_Jpan',
     'ko': 'kor_Hang',
     'zh': 'zho_Hans',
-    'fr': 'fra_Latn',
-    'es': 'spa_Latn',
-    'de': 'deu_Latn',
+    'id': 'ind_Latn',
+    'vi': 'vie_Latn',
+    'th': 'tha_Thai',
   };
+
+  static final RegExp _annotationPattern = RegExp(
+    r'(\([^)\n]{1,40}\)|\[[^\]\n]{1,40}\]|♪[^♪\n]*♪|♪)',
+  );
 
   bool _ortInitialized = false;
   String? _loadedPackPath;
@@ -123,7 +143,35 @@ class OnnxTranslationEngine {
     }
 
     _tokenizer = await UnigramTokenizer.fromFile(tokenizerFile.path);
+    if (_tokenizer!.loadError != null) {
+      throw TranslationException(
+        message: 'Tokenizer error: ${_tokenizer!.loadError}',
+        sourceLang: 'init',
+        targetLang: 'init',
+      );
+    }
     _loadedPackPath = packDir;
+  }
+
+  /// Validates that encoder, decoder, and tokenizer files exist and are loadable.
+  static Future<({bool ok, String? error})> validatePackFiles(String packDir) async {
+    final enc = File('$packDir/encoder_model_quantized.onnx');
+    final dec = File('$packDir/decoder_model_quantized.onnx');
+    final tok = File('$packDir/tokenizer.json');
+    if (!await enc.exists() || await enc.length() < 100000) {
+      return (ok: false, error: 'Missing or truncated encoder ONNX model.');
+    }
+    if (!await dec.exists() || await dec.length() < 100000) {
+      return (ok: false, error: 'Missing or truncated decoder ONNX model.');
+    }
+    if (!await tok.exists() || await tok.length() < 512) {
+      return (ok: false, error: 'Missing or truncated tokenizer.json.');
+    }
+    final tokenizer = await UnigramTokenizer.fromFile(tok.path);
+    if (tokenizer.loadError != null || tokenizer.vocab.isEmpty) {
+      return (ok: false, error: tokenizer.loadError ?? 'Empty tokenizer vocabulary.');
+    }
+    return (ok: true, error: null);
   }
 
   void _releaseSessions() {
@@ -177,37 +225,53 @@ class OnnxTranslationEngine {
     }
 
     final isNllb = packLocalPath.toLowerCase().contains('nllb');
-    final segments = _segmentMixedDialogue(clean, src, tgt);
+
+    // Preserve subtitle annotations like (laughing), [music], ♪ without crashing ONNX
+    final annotationPlaceholders = <String, String>{};
+    int annIdx = 0;
+    final strippedText = clean.replaceAllMapped(_annotationPattern, (m) {
+      final token = '__ANN_${annIdx++}__';
+      annotationPlaceholders[token] = m.group(0)!;
+      return '';
+    }).replaceAll(RegExp(r'\s+'), ' ').trim();
+
+    if (strippedText.isEmpty) {
+      // Cue is purely non-dialogue annotation (e.g. "(music)" or "[applause]")
+      return clean;
+    }
+
+    final segments = _segmentMixedDialogue(strippedText, src, tgt);
+    String translatedDialogue;
     if (segments.length == 1 && segments[0].isSourceScript) {
-      return _runSeq2Seq(
-        text: clean,
+      translatedDialogue = _runSeq2Seq(
+        text: strippedText,
         sourceLang: src,
         targetLang: tgt,
         isNllb: isNllb,
         cueIndex: cueIndex,
       );
-    }
-
-    final List<String> translatedParts = [];
-    for (final seg in segments) {
-      if (seg.isSourceScript) {
-        final segText = seg.text.trim();
-        if (segText.isEmpty) continue;
-        final trans = _runSeq2Seq(
-          text: segText,
-          sourceLang: src,
-          targetLang: tgt,
-          isNllb: isNllb,
-          cueIndex: cueIndex,
-        );
-        translatedParts.add(trans);
-      } else {
-        translatedParts.add(seg.text);
+    } else {
+      final List<String> translatedParts = [];
+      for (final seg in segments) {
+        if (seg.isSourceScript) {
+          final segText = seg.text.trim();
+          if (segText.isEmpty) continue;
+          final trans = _runSeq2Seq(
+            text: segText,
+            sourceLang: src,
+            targetLang: tgt,
+            isNllb: isNllb,
+            cueIndex: cueIndex,
+          );
+          translatedParts.add(trans);
+        } else {
+          translatedParts.add(seg.text);
+        }
       }
+      translatedDialogue = _stitchSegments(translatedParts);
     }
 
-    final combined = _stitchSegments(translatedParts);
-    if (combined.isEmpty) {
+    if (translatedDialogue.isEmpty) {
       throw TranslationException(
         message: 'Neural model produced empty translation for dialogue: "$text"',
         sourceLang: src,
@@ -216,7 +280,12 @@ class OnnxTranslationEngine {
       );
     }
 
-    return combined;
+    if (annotationPlaceholders.isNotEmpty) {
+      final trailing = annotationPlaceholders.values.join(' ');
+      return '$translatedDialogue $trailing'.trim();
+    }
+
+    return translatedDialogue;
   }
 
   List<_DialogueSegment> _segmentMixedDialogue(String text, String sourceLang, String targetLang) {
@@ -422,7 +491,7 @@ class OnnxTranslationEngine {
 
     // NLLB-200 expects source language code token prepended if present in vocab
     if (isNllb) {
-      final srcCode = _nllbLangCodes[sourceLang];
+      final srcCode = nllbLangCodes[sourceLang];
       final srcId = srcCode != null ? tokenizer.vocab[srcCode] : null;
       if (srcId != null && (inputTokens.isEmpty || inputTokens.first != srcId)) {
         inputTokens = [srcId, ...inputTokens];
@@ -463,9 +532,11 @@ class OnnxTranslationEngine {
       }
       final encoderHiddenStates = encOutputs[0]!;
 
-      final generatedIds = <int>[tokenizer.padTokenId];
+      final generatedIds = <int>[
+        isNllb ? tokenizer.eosTokenId : tokenizer.padTokenId,
+      ];
       if (isNllb) {
-        final tgtCode = _nllbLangCodes[targetLang] ?? 'eng_Latn';
+        final tgtCode = nllbLangCodes[targetLang] ?? 'eng_Latn';
         final tgtId = tokenizer.vocab[tgtCode];
         if (tgtId != null) {
           generatedIds.add(tgtId);
@@ -473,7 +544,10 @@ class OnnxTranslationEngine {
       }
 
       final maxLen = min(seqLen * 3 + 24, 140);
-      final decoderUsesCacheFlag = _decoderSession!.inputNames.contains('use_cache_branch');
+      final inputNames = _decoderSession!.inputNames;
+      final decoderUsesCacheFlag = inputNames.contains('use_cache_branch');
+      final pastInputNames =
+          inputNames.where((n) => n.startsWith('past_key_values.')).toList();
 
       for (int step = 0; step < maxLen; step++) {
         final decInput = OrtValueTensor.createTensorWithDataList(generatedIds, [1, generatedIds.length]);
@@ -488,10 +562,22 @@ class OnnxTranslationEngine {
           cacheFlagTensor = OrtValueTensor.createTensorWithDataList([false], [1]);
           decInputs['use_cache_branch'] = cacheFlagTensor;
         }
+        final List<OrtValueTensor> pastTensors = [];
+        for (final pName in pastInputNames) {
+          final emptyPast = OrtValueTensor.createTensorWithDataList(
+            Float32List(0),
+            [1, 16, 0, 64],
+          );
+          pastTensors.add(emptyPast);
+          decInputs[pName] = emptyPast;
+        }
 
         final decOutputs = _decoderSession!.run(runOptions, decInputs);
         decInput.release();
         cacheFlagTensor?.release();
+        for (final pt in pastTensors) {
+          pt.release();
+        }
 
         if (decOutputs.isEmpty || decOutputs[0] == null) break;
 

@@ -1,9 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:ai_subtitle_studio/app/app.dart';
+import 'package:ai_subtitle_studio/app/theme/app_theme.dart';
 import 'package:ai_subtitle_studio/data/remote/ai_server_client.dart';
 import 'package:ai_subtitle_studio/domain/entities/performance_profile.dart';
 import 'package:ai_subtitle_studio/domain/entities/server_config.dart';
@@ -11,11 +16,18 @@ import 'package:ai_subtitle_studio/domain/entities/subtitle_cue.dart';
 import 'package:ai_subtitle_studio/domain/entities/subtitle_style.dart';
 import 'package:ai_subtitle_studio/domain/entities/translation_pack_info.dart';
 import 'package:ai_subtitle_studio/domain/entities/user_settings.dart';
+import 'package:ai_subtitle_studio/domain/entities/whisper_model_info.dart';
+import 'package:ai_subtitle_studio/domain/services/cloud_transcription_providers.dart';
 import 'package:ai_subtitle_studio/domain/services/free_online_translation_service.dart';
 import 'package:ai_subtitle_studio/domain/services/language_catalogue_service.dart';
 import 'package:ai_subtitle_studio/domain/services/pipeline_progress.dart';
+import 'package:ai_subtitle_studio/features/providers.dart';
 import 'package:ai_subtitle_studio/features/subtitle_editor/presentation/widgets/studio_video_player.dart';
 import 'package:ai_subtitle_studio/native/storage/media_library_service.dart';
+import 'package:ai_subtitle_studio/native/storage/segmented_downloader.dart';
+import 'package:ai_subtitle_studio/native/translation/onnx_translation_engine.dart';
+import 'package:ai_subtitle_studio/native/translation/unigram_tokenizer.dart';
+import 'package:ai_subtitle_studio/native/whisper/model_download_manager.dart';
 
 void main() {
   group('MediaLibraryItem & Content URI Support', () {
@@ -415,21 +427,27 @@ void main() {
   });
 
   group('UserSettings & FreeOnlineTranslationService', () {
-    test('persists appLocaleCode, hasSelectedAppLanguage, and Liquid Glass themeStyle', () {
+    test('persists appLocaleCode, hasSelectedAppLanguage, and 4-way brightnessPreference', () {
       const initial = UserSettings();
       expect(initial.appLocaleCode, 'en');
       expect(initial.hasSelectedAppLanguage, isFalse);
-      expect(initial.themeStyle, AppThemeStyle.liquidGlass);
+      expect(AppBrightnessPreference.values.length, 4);
 
       final updated = initial.copyWith(
         appLocaleCode: 'ta',
         hasSelectedAppLanguage: true,
-        themeStyle: AppThemeStyle.studio,
+        brightnessPreference: AppBrightnessPreference.amoled,
       );
       final restored = UserSettings.fromMap(updated.toMap());
       expect(restored.appLocaleCode, 'ta');
       expect(restored.hasSelectedAppLanguage, isTrue);
-      expect(restored.themeStyle, AppThemeStyle.studio);
+      expect(restored.brightnessPreference, AppBrightnessPreference.amoled);
+    });
+
+    test('AppTheme exposes unified Material 3 Light, Dark, and AMOLED Black', () {
+      expect(AppTheme.lightTheme.brightness, Brightness.light);
+      expect(AppTheme.darkTheme.brightness, Brightness.dark);
+      expect(AppTheme.amoledDarkTheme.scaffoldBackgroundColor, Colors.black);
     });
 
     test('FreeOnlineTranslationService returns identical cues when source == target', () async {
@@ -449,6 +467,204 @@ void main() {
       );
       expect(res.length, 1);
       expect(res.first.text, 'Hello');
+    });
+  });
+
+  group('UnigramTokenizer & ModelDownloadTask & Colab Notebook', () {
+    test('handles accented text like "Tomá?" and reports missing tokenizer cleanly', () async {
+      final missing = await UnigramTokenizer.fromFile('nonexistent_tokenizer_12345.json');
+      expect(missing.loadError, isNotNull);
+
+      final tmpDir = await Directory.systemTemp.createTemp('tok_test_');
+      final tokFile = File('${tmpDir.path}/tokenizer.json');
+      await tokFile.writeAsString(jsonEncode({
+        'model': {
+          'vocab': [
+            ['</s>', 0.0],
+            ['<unk>', -10.0],
+            ['<pad>', -10.0],
+            ['\u2581Tom', -1.0],
+            ['a', -1.0],
+            ['?', -1.0],
+          ],
+        },
+      }));
+
+      final tok = await UnigramTokenizer.fromFile(tokFile.path);
+      expect(tok.loadError, isNull);
+      final ids = tok.encode('Tomá?');
+      expect(ids, isNotEmpty);
+      expect(ids.last, tok.eosTokenId);
+
+      await tmpDir.delete(recursive: true);
+    });
+
+    test('ModelDownloadTask formats downloaded bytes, speed, and ETA', () {
+      final model = WhisperModelInfo.catalog.first;
+      final task = ModelDownloadTask(
+        model: model,
+        state: ModelDownloadState.downloading,
+        progress: 0.5,
+        downloadedBytes: 15 * 1024 * 1024,
+        totalBytes: 30 * 1024 * 1024,
+        speedBytesPerSec: 3.2 * 1024 * 1024,
+        etaSeconds: 18,
+      );
+      expect(task.formattedDownloaded, '15.0 MB');
+      expect(task.formattedTotal, '30.0 MB');
+      expect(task.formattedSpeed, '3.2 MB/s');
+      expect(task.formattedEta, '18s remaining');
+    });
+
+    test('Colab notebook JSON is valid nbformat 4 with 300 MB limit', () {
+      final nbFile = File('colab/AI_Subtitle_Mini_2_Colab.ipynb');
+      expect(nbFile.existsSync(), isTrue);
+      final nb = jsonDecode(nbFile.readAsStringSync()) as Map<String, dynamic>;
+      expect(nb['nbformat'], 4);
+      expect((nb['cells'] as List).length, greaterThanOrEqualTo(4));
+      expect(nbFile.readAsStringSync(), contains('MAX_UPLOAD_MB = 300'));
+    });
+  });
+
+  group('Theme Matrix Switching & SegmentedDownloader & Desktop & Cloud', () {
+    test('switches cleanly between System, Light, Dark, and AMOLED', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final notifier = container.read(settingsProvider.notifier);
+
+      notifier.setBrightnessPreference(AppBrightnessPreference.system);
+      expect(container.read(settingsProvider).themeMode, ThemeMode.system);
+
+      notifier.setBrightnessPreference(AppBrightnessPreference.light);
+      expect(container.read(settingsProvider).themeMode, ThemeMode.light);
+
+      // Light -> AMOLED (must force ThemeMode.dark + amoled)
+      notifier.setBrightnessPreference(AppBrightnessPreference.amoled);
+      var s = container.read(settingsProvider);
+      expect(s.brightnessPreference, AppBrightnessPreference.amoled);
+      expect(s.themeMode, ThemeMode.dark);
+
+      // AMOLED -> Light
+      notifier.setBrightnessPreference(AppBrightnessPreference.light);
+      s = container.read(settingsProvider);
+      expect(s.brightnessPreference, AppBrightnessPreference.light);
+      expect(s.themeMode, ThemeMode.light);
+
+      // Light -> Dark
+      notifier.setBrightnessPreference(AppBrightnessPreference.dark);
+      expect(container.read(settingsProvider).themeMode, ThemeMode.dark);
+    });
+
+    test('AppDesktopScrollBehavior supports mouse and trackpad', () {
+      const behavior = AppDesktopScrollBehavior();
+      expect(behavior.dragDevices, contains(PointerDeviceKind.mouse));
+      expect(behavior.dragDevices, contains(PointerDeviceKind.trackpad));
+    });
+
+    test('NLLB-200 registry and Cloud Providers & Kaggle notebook are valid', () {
+      expect(OnnxTranslationEngine.nllbLangCodes['en'], 'eng_Latn');
+      expect(OnnxTranslationEngine.nllbLangCodes['ta'], 'tam_Taml');
+      expect(OnnxTranslationEngine.nllbLangCodes['hi'], 'hin_Deva');
+      expect(OnnxTranslationEngine.nllbLangCodes['fr'], 'fra_Latn');
+      expect(OnnxTranslationEngine.nllbLangCodes['ja'], 'jpn_Jpan');
+      expect(OnnxTranslationEngine.nllbLangCodes['ko'], 'kor_Hang');
+
+      expect(CloudTranscriptionProvider.registry.length, 6);
+      final kaggleNb = File('kaggle/AI_Subtitle_Mini_2_Kaggle.ipynb');
+      expect(kaggleNb.existsSync(), isTrue);
+      final parsed = jsonDecode(kaggleNb.readAsStringSync()) as Map<String, dynamic>;
+      expect(parsed['nbformat'], 4);
+    });
+
+    test('SegmentedDownloader handles Range and non-Range servers accurately', () async {
+      final prev = HttpOverrides.current;
+      HttpOverrides.global = null;
+      final payload = List<int>.generate(1024 * 64, (i) => i % 251);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final tmpDir = await Directory.systemTemp.createTemp('seg_dl_');
+
+      try {
+        server.listen((req) async {
+          if (req.uri.path == '/range') {
+            req.response.headers.set('Accept-Ranges', 'bytes');
+            if (req.method == 'HEAD') {
+              req.response.headers.set('Content-Length', payload.length);
+              req.response.statusCode = 200;
+              await req.response.close();
+              return;
+            }
+            final rangeHdr = req.headers.value('range');
+            if (rangeHdr != null && rangeHdr.startsWith('bytes=')) {
+              final parts = rangeHdr.substring(6).split('-');
+              final start = int.parse(parts[0]);
+              final end = parts[1].isNotEmpty ? int.parse(parts[1]) : payload.length - 1;
+              final slice = payload.sublist(start, end + 1);
+              req.response.statusCode = 206;
+              req.response.headers.set('Content-Length', slice.length);
+              req.response.headers.set('Content-Range', 'bytes $start-$end/${payload.length}');
+              req.response.add(slice);
+              await req.response.close();
+              return;
+            }
+            req.response.statusCode = 200;
+            req.response.headers.set('Content-Length', payload.length);
+            req.response.add(payload);
+            await req.response.close();
+            return;
+          }
+
+          if (req.uri.path == '/norange') {
+            if (req.method == 'HEAD') {
+              req.response.headers.set('Content-Length', payload.length);
+              req.response.statusCode = 200;
+              await req.response.close();
+              return;
+            }
+            req.response.statusCode = 200;
+            req.response.headers.set('Content-Length', payload.length);
+            req.response.add(payload);
+            await req.response.close();
+            return;
+          }
+
+          req.response.statusCode = 404;
+          await req.response.close();
+        });
+
+        final baseUrl = 'http://127.0.0.1:${server.port}';
+        final rangeOut = '${tmpDir.path}/range_file.bin';
+        DownloadProgressStats? lastRangeStats;
+        await SegmentedDownloader.downloadFile(
+          url: '$baseUrl/range',
+          destPath: rangeOut,
+          cancelToken: CancelToken(),
+          maxSegments: 3,
+          minSegmentedBytes: 1024,
+          onProgress: (s) => lastRangeStats = s,
+        );
+        expect(File(rangeOut).readAsBytesSync(), equals(payload));
+        expect(lastRangeStats?.totalParts, 3);
+        expect(lastRangeStats?.supportsRange, isTrue);
+
+        final noRangeOut = '${tmpDir.path}/norange_file.bin';
+        DownloadProgressStats? lastNoRangeStats;
+        await SegmentedDownloader.downloadFile(
+          url: '$baseUrl/norange',
+          destPath: noRangeOut,
+          cancelToken: CancelToken(),
+          maxSegments: 3,
+          minSegmentedBytes: 1024,
+          onProgress: (s) => lastNoRangeStats = s,
+        );
+        expect(File(noRangeOut).readAsBytesSync(), equals(payload));
+        expect(lastNoRangeStats?.totalParts, 1);
+        expect(lastNoRangeStats?.supportsRange, isFalse);
+      } finally {
+        await server.close(force: true);
+        await tmpDir.delete(recursive: true);
+        HttpOverrides.global = prev;
+      }
     });
   });
 }
