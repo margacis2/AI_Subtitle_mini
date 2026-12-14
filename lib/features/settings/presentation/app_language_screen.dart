@@ -1,10 +1,8 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/theme/app_tokens.dart';
-import '../../../domain/entities/user_settings.dart';
 import '../../providers.dart';
 
 class AppLanguageOption {
@@ -101,23 +99,7 @@ class AppLanguageScreen extends ConsumerWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 14),
-                    SegmentedButton<AppThemeStyle>(
-                      segments: const [
-                        ButtonSegment(
-                          value: AppThemeStyle.liquidGlass,
-                          icon: Icon(Icons.auto_awesome_rounded, size: 16),
-                          label: Text('Liquid Glass'),
-                        ),
-                        ButtonSegment(
-                          value: AppThemeStyle.studio,
-                          icon: Icon(Icons.layers_outlined, size: 16),
-                          label: Text('Material Studio'),
-                        ),
-                      ],
-                      selected: {settings.themeStyle},
-                      onSelectionChanged: (s) => notifier.setThemeStyle(s.first),
-                    ),
+                    const SizedBox(height: 8),
                   ],
                 ),
               ),
@@ -129,37 +111,29 @@ class AppLanguageScreen extends ConsumerWidget {
                   itemBuilder: (context, index) {
                     final opt = appLanguageOptions[index];
                     final isSelected = opt.code == settings.appLocaleCode;
-                    return ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                        child: Material(
+                    return Card(
+                      color: isSelected
+                          ? theme.colorScheme.primaryContainer.withValues(alpha: 0.55)
+                          : null,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: BorderSide(
                           color: isSelected
-                              ? AppTokens.brandPrimary.withValues(alpha: isDark ? 0.24 : 0.14)
-                              : (isDark
-                                  ? Colors.white.withValues(alpha: 0.06)
-                                  : Colors.white.withValues(alpha: 0.72)),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            side: BorderSide(
-                              color: isSelected
-                                  ? AppTokens.brandAccent.withValues(alpha: 0.75)
-                                  : Colors.white.withValues(alpha: isDark ? 0.14 : 0.6),
-                              width: isSelected ? 1.5 : 1,
-                            ),
-                          ),
-                          child: ListTile(
-                            title: Text(
-                              opt.nativeName,
-                              style: const TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            subtitle: Text('${opt.name} (${opt.code.toUpperCase()})'),
-                            trailing: isSelected
-                                ? const Icon(Icons.check_circle_rounded, color: AppTokens.brandAccent)
-                                : const Icon(Icons.circle_outlined, size: 20),
-                            onTap: () => notifier.setAppLocale(opt.code),
-                          ),
+                              ? theme.colorScheme.primary
+                              : theme.dividerColor,
+                          width: isSelected ? 1.5 : 1,
                         ),
+                      ),
+                      child: ListTile(
+                        title: Text(
+                          opt.nativeName,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text('${opt.name} (${opt.code.toUpperCase()})'),
+                        trailing: isSelected
+                            ? Icon(Icons.check_circle_rounded, color: theme.colorScheme.primary)
+                            : const Icon(Icons.circle_outlined, size: 20),
+                        onTap: () => notifier.setAppLocale(opt.code),
                       ),
                     );
                   },

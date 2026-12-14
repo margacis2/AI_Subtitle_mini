@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 class UnigramTokenizer {
@@ -9,6 +10,21 @@ class UnigramTokenizer {
   int eosTokenId = 0;
   int unkTokenId = 1;
   int maxTokenLength = 1;
+  String? loadError;
+
+  static const Map<String, String> _diacriticFold = {
+    'á': 'a', 'à': 'a', 'â': 'a', 'ä': 'a', 'ã': 'a', 'å': 'a',
+    'Á': 'A', 'À': 'A', 'Â': 'A', 'Ä': 'A', 'Ã': 'A', 'Å': 'A',
+    'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e',
+    'É': 'E', 'È': 'E', 'Ê': 'E', 'Ë': 'E',
+    'í': 'i', 'ì': 'i', 'î': 'i', 'ï': 'i',
+    'Í': 'I', 'Ì': 'I', 'Î': 'I', 'Ï': 'I',
+    'ó': 'o', 'ò': 'o', 'ô': 'o', 'ö': 'o', 'õ': 'o',
+    'Ó': 'O', 'Ò': 'O', 'Ô': 'O', 'Ö': 'O', 'Õ': 'O',
+    'ú': 'u', 'ù': 'u', 'û': 'u', 'ü': 'u',
+    'Ú': 'U', 'Ù': 'U', 'Û': 'U', 'Ü': 'U',
+    'ñ': 'n', 'Ñ': 'N', 'ç': 'c', 'Ç': 'C',
+  };
 
   UnigramTokenizer._();
 
@@ -16,13 +32,25 @@ class UnigramTokenizer {
     final tokenizer = UnigramTokenizer._();
     final file = File(tokenizerJsonPath);
     if (!await file.exists()) {
+      tokenizer.loadError = 'Tokenizer file not found at $tokenizerJsonPath';
       return tokenizer;
     }
 
     try {
-      final jsonMap = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      final raw = await file.readAsString(encoding: utf8);
+      if (raw.trim().isEmpty) {
+        tokenizer.loadError = 'Tokenizer file is empty: $tokenizerJsonPath';
+        return tokenizer;
+      }
+      if (raw.startsWith('version https://git-lfs.github.com/spec/v1')) {
+        tokenizer.loadError =
+            'Tokenizer file is a Git LFS pointer instead of JSON. Re-download the language pack.';
+        return tokenizer;
+      }
 
-      // 1. Parse Vocab from Model
+      final jsonMap = await Isolate.run(() => jsonDecode(raw) as Map<String, dynamic>);
+
+      // 1. Parse Vocab from Model (Unigram List or BPE Map)
       final model = jsonMap['model'] as Map<String, dynamic>?;
       if (model != null) {
         if (model['vocab'] is List) {
@@ -30,8 +58,10 @@ class UnigramTokenizer {
           for (int i = 0; i < list.length; i++) {
             final item = list[i];
             if (item is List && item.isNotEmpty) {
-              String token = item[0] as String;
+              String token = item[0].toString();
               if (token.startsWith(' ') && !token.startsWith('\u2581')) {
+                token = '\u2581${token.substring(1)}';
+              } else if (token.startsWith('Ġ')) {
                 token = '\u2581${token.substring(1)}';
               }
               tokenizer.vocab[token] = i;
@@ -48,6 +78,8 @@ class UnigramTokenizer {
             String token = entry.key;
             if (token.startsWith(' ') && !token.startsWith('\u2581')) {
               token = '\u2581${token.substring(1)}';
+            } else if (token.startsWith('Ġ')) {
+              token = '\u2581${token.substring(1)}';
             }
             tokenizer.vocab[token] = id;
             tokenizer.idToVocab[id] = token;
@@ -62,8 +94,8 @@ class UnigramTokenizer {
       if (jsonMap['added_tokens'] is List) {
         for (final item in jsonMap['added_tokens'] as List) {
           if (item is Map) {
-            final content = item['content'] as String?;
-            final id = item['id'] as int?;
+            final content = item['content']?.toString();
+            final id = (item['id'] as num?)?.toInt();
             if (content != null && id != null) {
               tokenizer.vocab[content] = id;
               tokenizer.idToVocab[id] = content;
@@ -75,7 +107,6 @@ class UnigramTokenizer {
         }
       }
 
-      // If pad token wasn't in added_tokens, check if in vocab
       if (tokenizer.vocab.containsKey('<pad>')) {
         tokenizer.padTokenId = tokenizer.vocab['<pad>']!;
       }
@@ -85,17 +116,35 @@ class UnigramTokenizer {
       if (tokenizer.vocab.containsKey('<unk>')) {
         tokenizer.unkTokenId = tokenizer.vocab['<unk>']!;
       }
-    } catch (_) {}
+
+      if (tokenizer.vocab.isEmpty) {
+        tokenizer.loadError = 'Tokenizer vocab is empty in $tokenizerJsonPath';
+      }
+    } catch (e) {
+      tokenizer.loadError = 'Failed to parse tokenizer JSON: $e';
+    }
 
     return tokenizer;
   }
 
-  /// Encodes text into subword token IDs using greedy longest-match SentencePiece Unigram tokenization.
-  List<int> encode(String text) {
-    final clean = text.trim();
+  static String normalizeInput(String text) {
+    return text
+        .replaceAll('\u00A0', ' ')
+        .replaceAll('\u200B', '')
+        .replaceAll('’', "'")
+        .replaceAll('‘', "'")
+        .replaceAll('“', '"')
+        .replaceAll('”', '"')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  /// Encodes text into subword token IDs using greedy longest-match SentencePiece/BPE tokenization
+  /// with diacritic/byte fallback for accented characters (e.g. "Tomá?").
+  List<int> encode(String text, {int maxTokens = 256}) {
+    final clean = normalizeInput(text);
     if (clean.isEmpty || vocab.isEmpty) return [];
 
-    // Prepend SentencePiece metaspace \u2581 and normalize spaces
     String prepared = clean.replaceAll(' ', '\u2581');
     if (!prepared.startsWith('\u2581')) {
       prepared = '\u2581$prepared';
@@ -105,7 +154,7 @@ class UnigramTokenizer {
     int i = 0;
     final length = prepared.length;
 
-    while (i < length) {
+    while (i < length && tokens.length < maxTokens - 1) {
       bool matched = false;
       final limit = min(maxTokenLength, length - i);
 
@@ -121,8 +170,27 @@ class UnigramTokenizer {
       }
 
       if (!matched) {
-        // Fallback: emit unk for single unrecognized character
-        tokens.add(unkTokenId);
+        final ch = prepared[i];
+        // Try diacritic-folded character if exact accented char isn't in vocab
+        final folded = _diacriticFold[ch];
+        if (folded != null && vocab.containsKey(folded)) {
+          tokens.add(vocab[folded]!);
+        } else {
+          // Try SentencePiece byte-fallback token e.g. <0xC3>
+          final bytes = utf8.encode(ch);
+          bool byteMatched = false;
+          for (final b in bytes) {
+            final hexTok = '<0x${b.toRadixString(16).toUpperCase().padLeft(2, '0')}>';
+            final bid = vocab[hexTok];
+            if (bid != null) {
+              tokens.add(bid);
+              byteMatched = true;
+            }
+          }
+          if (!byteMatched) {
+            tokens.add(unkTokenId);
+          }
+        }
         i += 1;
       }
     }
@@ -139,11 +207,13 @@ class UnigramTokenizer {
       final token = idToVocab[id];
       if (token == null) continue;
 
-      if ((token.startsWith('<') && token.endsWith('>')) || token == '<s>' || token == '</s>') {
+      if ((token.startsWith('<') && token.endsWith('>')) ||
+          token == '<s>' ||
+          token == '</s>') {
         continue;
       }
 
-      if (token.startsWith('\u2581')) {
+      if (token.startsWith('\u2581') || token.startsWith('Ġ')) {
         buffer.write(' ');
         buffer.write(token.substring(1));
       } else if (token.startsWith(' ')) {

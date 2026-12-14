@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../features/about/presentation/about_screen.dart';
 import '../features/batch_queue/presentation/batch_queue_screen.dart';
 import '../features/cloud_ai/presentation/cloud_server_screen.dart';
+import '../features/colab/presentation/colab_transcription_screen.dart';
 import '../features/diagnostics/presentation/diagnostics_screen.dart';
 import '../features/history/presentation/history_screen.dart';
 import '../features/home/presentation/home_screen.dart';
@@ -95,6 +96,10 @@ final GoRouter appRouter = GoRouter(
     GoRoute(
       path: '/cloud-server',
       pageBuilder: (context, state) => _warmPage(state, const CloudServerScreen()),
+    ),
+    GoRoute(
+      path: '/colab',
+      pageBuilder: (context, state) => _warmPage(state, const ColabTranscriptionScreen()),
     ),
     GoRoute(
       path: '/history',

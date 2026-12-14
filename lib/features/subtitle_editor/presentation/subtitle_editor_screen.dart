@@ -19,6 +19,7 @@ import '../../../domain/services/job_scheduler.dart';
 import '../../../domain/services/language_catalogue_service.dart';
 import '../../../domain/services/subtitle_export_service.dart';
 import '../../../domain/services/translation_pack_manager.dart';
+import '../../../native/translation/onnx_translation_engine.dart';
 import '../../providers.dart';
 import '../../shared/widgets/language_picker_sheet.dart';
 
@@ -748,6 +749,14 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
     String onlineTargetCode = _project?.targetLanguage?.isNotEmpty == true
         ? _project!.targetLanguage!
         : 'ta';
+    String offlineSourceCode = (_project?.sourceLanguage != null &&
+            OnnxTranslationEngine.nllbLangCodes.containsKey(_project!.sourceLanguage))
+        ? _project!.sourceLanguage
+        : 'en';
+    String offlineTargetCode = (_project?.targetLanguage != null &&
+            OnnxTranslationEngine.nllbLangCodes.containsKey(_project!.targetLanguage))
+        ? _project!.targetLanguage!
+        : 'ta';
     bool isTranslating = false;
     bool cancelled = false;
     double progress = 0.0;
@@ -761,13 +770,27 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (context, setSheetState) {
           final langSvc = LanguageCatalogueService();
+          final nllbSupportedEntries = langSvc
+              .getTranslationLanguages()
+              .where((l) => OnnxTranslationEngine.nllbLangCodes.containsKey(l.code))
+              .toList();
           final targetEntry = langSvc.findByCode(onlineTargetCode) ??
+              const LanguageEntry(code: 'ta', name: 'Tamil', nativeName: 'தமிழ்');
+          final offlineSrcEntry = langSvc.findByCode(offlineSourceCode) ??
+              const LanguageEntry(code: 'en', name: 'English', nativeName: 'English');
+          final offlineTgtEntry = langSvc.findByCode(offlineTargetCode) ??
               const LanguageEntry(code: 'ta', name: 'Tamil', nativeName: 'தமிழ்');
           final pack = installedPacks.isNotEmpty
               ? installedPacks.firstWhere((p) => p.id == selectedPackId, orElse: () => installedPacks.first)
               : null;
+          final isMultilingualPack = pack != null &&
+              (pack.sourceLang == 'multi' || pack.id == 'nllb-200-600m');
+          final effectiveOfflineSrc = isMultilingualPack ? offlineSourceCode : (pack?.sourceLang ?? 'en');
+          final effectiveOfflineTgt = isMultilingualPack ? offlineTargetCode : (pack?.targetLang ?? 'en');
+          final canStartOffline = pack != null &&
+              (!isMultilingualPack || (effectiveOfflineSrc != effectiveOfflineTgt));
 
-          return Padding(
+          return SingleChildScrollView(
             padding: EdgeInsets.only(
               bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
               left: 20,
@@ -840,13 +863,14 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
                 ] else if (pack != null) ...[
                   DropdownButtonFormField<String>(
                     initialValue: selectedPackId,
+                    isExpanded: true,
                     decoration: const InputDecoration(
                       labelText: 'Installed Offline Pack',
                       border: OutlineInputBorder(),
                       contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                     ),
                     items: installedPacks
-                        .map((p) => DropdownMenuItem(value: p.id, child: Text(p.displayName)))
+                        .map((p) => DropdownMenuItem(value: p.id, child: Text(p.displayName, overflow: TextOverflow.ellipsis)))
                         .toList(),
                     onChanged: isTranslating
                         ? null
@@ -854,6 +878,71 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
                             if (val != null) setSheetState(() => selectedPackId = val);
                           },
                   ),
+                  const SizedBox(height: 12),
+                  if (isMultilingualPack) ...[
+                    ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(color: Theme.of(context).dividerColor),
+                      ),
+                      leading: const Icon(Icons.record_voice_over_outlined),
+                      title: const Text('Source Language'),
+                      subtitle: Text('${offlineSrcEntry.name} (${offlineSrcEntry.nativeName}) · ${offlineSrcEntry.code.toUpperCase()}'),
+                      trailing: const Icon(Icons.expand_more_rounded),
+                      onTap: isTranslating
+                          ? null
+                          : () async {
+                              final picked = await showLanguagePickerSheet(
+                                context: context,
+                                title: 'NLLB-200 Source Language (${nllbSupportedEntries.length})',
+                                languages: nllbSupportedEntries,
+                                selectedCode: offlineSourceCode,
+                              );
+                              if (picked != null && picked.code.isNotEmpty) {
+                                setSheetState(() => offlineSourceCode = picked.code);
+                              }
+                            },
+                    ),
+                    const SizedBox(height: 10),
+                    ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(color: Theme.of(context).dividerColor),
+                      ),
+                      leading: const Icon(Icons.translate_rounded),
+                      title: const Text('Target Language'),
+                      subtitle: Text('${offlineTgtEntry.name} (${offlineTgtEntry.nativeName}) · ${offlineTgtEntry.code.toUpperCase()}'),
+                      trailing: const Icon(Icons.expand_more_rounded),
+                      onTap: isTranslating
+                          ? null
+                          : () async {
+                              final picked = await showLanguagePickerSheet(
+                                context: context,
+                                title: 'NLLB-200 Target Language (${nllbSupportedEntries.length})',
+                                languages: nllbSupportedEntries,
+                                selectedCode: offlineTargetCode,
+                              );
+                              if (picked != null && picked.code.isNotEmpty) {
+                                setSheetState(() => offlineTargetCode = picked.code);
+                              }
+                            },
+                    ),
+                    if (effectiveOfflineSrc == effectiveOfflineTgt)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          'Source and target language must be different.',
+                          style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error),
+                        ),
+                      ),
+                  ] else ...[
+                    Text(
+                      'Language pair: ${pack.sourceLang.toUpperCase()} → ${pack.targetLang.toUpperCase()}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                 ],
                 const SizedBox(height: 16),
                 if (isTranslating) ...[
@@ -878,11 +967,40 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
                       label: Text(
                         useOnlineFree
                             ? 'Translate ${_cues.length} Cues Online (${onlineTargetCode.toUpperCase()})'
-                            : 'Translate ${_cues.length} Cues (${pack!.targetLang.toUpperCase()})',
+                            : 'Translate ${_cues.length} Cues (${effectiveOfflineSrc.toUpperCase()} → ${effectiveOfflineTgt.toUpperCase()})',
                       ),
-                      onPressed: _cues.isEmpty
+                      onPressed: (_cues.isEmpty || (!useOnlineFree && !canStartOffline))
                           ? null
                           : () async {
+                              if (useOnlineFree) {
+                                final onlineSvc = FreeOnlineTranslationService();
+                                final accepted = await onlineSvc.hasAcceptedPrivacyNotice();
+                                if (!accepted && ctx.mounted) {
+                                  final ok = await showDialog<bool>(
+                                        context: ctx,
+                                        builder: (dCtx) => AlertDialog(
+                                          title: const Text('Online Translation Privacy Notice'),
+                                          content: const Text(
+                                            'Free online translation sends ONLY your subtitle text lines to the selected public translation service.\n\n'
+                                            'Your video and audio files are NEVER uploaded.',
+                                          ),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () => Navigator.pop(dCtx, false),
+                                              child: const Text('Cancel'),
+                                            ),
+                                            FilledButton(
+                                              onPressed: () => Navigator.pop(dCtx, true),
+                                              child: const Text('Continue'),
+                                            ),
+                                          ],
+                                        ),
+                                      ) ??
+                                      false;
+                                  if (!ok) return;
+                                  await onlineSvc.markPrivacyNoticeAccepted();
+                                }
+                              }
                               cancelled = false;
                               setSheetState(() {
                                 isTranslating = true;
@@ -899,6 +1017,7 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
                                     cues: _cues,
                                     sourceLang: srcLang,
                                     targetLang: onlineTargetCode,
+                                    preserveAnnotations: true,
                                     outputMode: _project?.outputMode ?? SubtitleOutputMode.translatedOnly,
                                     isCancelled: () => cancelled,
                                     onProgress: (p, s) {
@@ -934,8 +1053,8 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
                               } else if (pack != null) {
                                 final h = BackgroundTranslationService.translateCues(
                                   cues: _cues,
-                                  sourceLang: pack.sourceLang,
-                                  targetLang: pack.targetLang,
+                                  sourceLang: effectiveOfflineSrc,
+                                  targetLang: effectiveOfflineTgt,
                                   packLocalPath: pack.localPath!,
                                 );
                                 handle = h;
@@ -956,7 +1075,7 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
                                       ScaffoldMessenger.of(context).showSnackBar(
                                         SnackBar(
                                           content: Text(
-                                            'Successfully translated ${event.successCount} cues to ${pack.targetLang.toUpperCase()}!',
+                                            'Successfully translated ${event.successCount} cues to ${effectiveOfflineTgt.toUpperCase()}!',
                                           ),
                                           backgroundColor: const Color(0xFF10B981),
                                         ),
@@ -1293,24 +1412,28 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
                     }
                     return false;
                   },
-                  child: ListView.separated(
+                  child: Scrollbar(
                     controller: _cueScrollController,
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 32),
-                    itemCount: filteredCues.length,
-                    separatorBuilder: (context, index) => const SizedBox(height: 6),
-                    itemBuilder: (context, index) {
-                      final cue = filteredCues[index];
-                      return ValueListenableBuilder<int>(
-                        key: ValueKey('${cue.cueIndex}_${cue.startMs}'),
-                        valueListenable: _playheadMs,
-                        builder: (context, posMs, _) {
-                          final isCurrent = posMs >= cue.startMs && posMs <= cue.endMs;
-                          return _buildCueTile(theme, cue, index, isCurrent);
-                        },
-                      );
-                    },
+                    interactive: true,
+                    child: ListView.separated(
+                      controller: _cueScrollController,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 32),
+                      itemCount: filteredCues.length,
+                      separatorBuilder: (context, index) => const SizedBox(height: 6),
+                      itemBuilder: (context, index) {
+                        final cue = filteredCues[index];
+                        return ValueListenableBuilder<int>(
+                          key: ValueKey('${cue.cueIndex}_${cue.startMs}'),
+                          valueListenable: _playheadMs,
+                          builder: (context, posMs, _) {
+                            final isCurrent = posMs >= cue.startMs && posMs <= cue.endMs;
+                            return _buildCueTile(theme, cue, index, isCurrent);
+                          },
+                        );
+                      },
+                    ),
                   ),
                 ),
         ),

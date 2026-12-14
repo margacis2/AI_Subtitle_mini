@@ -276,33 +276,17 @@ class SettingsScreen extends ConsumerWidget {
                     onTap: () => context.push('/app-language'),
                   ),
                   const Divider(height: 20),
-                  DropdownButtonFormField<AppThemeStyle>(
-                    initialValue: settings.themeStyle,
+                  DropdownButtonFormField<AppBrightnessPreference>(
+                    initialValue: settings.brightnessPreference,
                     decoration: const InputDecoration(
-                      labelText: 'Visual Style',
+                      labelText: 'Theme Brightness',
                       border: OutlineInputBorder(),
                     ),
-                    items: AppThemeStyle.values
-                        .map((s) => DropdownMenuItem(value: s, child: Text(s.displayName)))
+                    items: AppBrightnessPreference.values
+                        .map((b) => DropdownMenuItem(value: b, child: Text(b.displayName)))
                         .toList(),
                     onChanged: (val) {
-                      if (val != null) notifier.setThemeStyle(val);
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<ThemeMode>(
-                    initialValue: settings.themeMode,
-                    decoration: const InputDecoration(
-                      labelText: 'Brightness Mode',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: ThemeMode.dark, child: Text('Dark Mode (Recommended)')),
-                      DropdownMenuItem(value: ThemeMode.light, child: Text('Light Mode')),
-                      DropdownMenuItem(value: ThemeMode.system, child: Text('Follow System Theme')),
-                    ],
-                    onChanged: (val) {
-                      if (val != null) notifier.setThemeMode(val);
+                      if (val != null) notifier.setBrightnessPreference(val);
                     },
                   ),
                 ],

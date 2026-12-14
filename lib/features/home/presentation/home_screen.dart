@@ -412,6 +412,14 @@ class _HomeOverviewTab extends ConsumerWidget {
                           ),
                           Divider(height: 1, color: dividerColor),
                           ListTile(
+                            leading: const Icon(Icons.cloud_queue_rounded),
+                            title: const Text('Cloud & Browser Transcription'),
+                            subtitle: const Text('Google Colab, Kaggle Notebooks, EarScribe & Whisper Web'),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => context.push('/colab'),
+                          ),
+                          Divider(height: 1, color: dividerColor),
+                          ListTile(
                             leading: const Icon(Icons.sd_storage_outlined),
                             title: const Text('Storage & Diagnostics'),
                             subtitle: Text(
