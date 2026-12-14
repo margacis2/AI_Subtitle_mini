@@ -1,13 +1,16 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../app/theme/liquid_glass_chrome.dart';
+import '../../../core/services/app_update_service.dart';
+import '../../../core/utils/app_haptics.dart';
+import '../../../core/utils/external_url_launcher.dart';
 import '../../../domain/entities/performance_profile.dart';
 import '../../../domain/entities/user_settings.dart';
 import '../../../native/storage/android_storage_service.dart';
 import '../../providers.dart';
+import '../../shared/widgets/update_dialog.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -19,8 +22,8 @@ class SettingsScreen extends ConsumerWidget {
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Settings'),
+      appBar: const StudioAppBar(
+        title: Text('Settings'),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
@@ -292,21 +295,58 @@ class SettingsScreen extends ConsumerWidget {
                       if (val != null) notifier.setBrightnessPreference(val);
                     },
                   ),
+                  const Divider(height: 20),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    secondary: const Icon(Icons.blur_on_rounded),
+                    title: const Text('Apple Liquid Glass'),
+                    subtitle: const Text(
+                      'Translucent floating chrome, refractive borders, and frosted dock across the whole app',
+                    ),
+                    value: settings.useLiquidGlass,
+                    onChanged: notifier.setUseLiquidGlass,
+                  ),
+                  const Divider(height: 16),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    secondary: const Icon(Icons.vibration_rounded),
+                    title: const Text('Haptic Feedback'),
+                    subtitle: const Text(
+                      'Tactile vibration for tabs, toggles, player controls, and actions',
+                    ),
+                    value: settings.enableHaptics,
+                    onChanged: notifier.setEnableHaptics,
+                  ),
                 ],
               ),
             ),
           ),
           const SizedBox(height: 16),
 
-          // 6. ABOUT
-          _buildHeader(theme, 'ABOUT'),
+          // 6. UPDATES & ABOUT
+          _buildHeader(theme, 'ABOUT & UPDATES'),
           Card(
-            child: ListTile(
-              leading: const Icon(Icons.info_outline_rounded),
-              title: const Text('About AI Subtitle Mini'),
-              subtitle: const Text('v2.0.2 • GitHub: @margacis2'),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () => _showAboutDialog(context),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Column(
+                children: [
+                  const _UpdateControlsSection(),
+                  const Divider(height: 12),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.info_outline_rounded),
+                    title: const Text('About AI Subtitle Mini'),
+                    subtitle: const Text(
+                      'v${AppUpdateService.currentVersion} • GitHub: @margacis2',
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () {
+                      AppHaptics.light();
+                      _showAboutDialog(context);
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 24),
@@ -318,23 +358,31 @@ class SettingsScreen extends ConsumerWidget {
   void _showAboutDialog(BuildContext context) {
     final theme = Theme.of(context);
     const repoUrl = 'https://github.com/margacis2/AI_Subtitle_mini';
+    final glassOn = LiquidGlassThemeConfig.isActive(context);
     showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.subtitles_rounded),
-            SizedBox(width: 10),
-            Expanded(child: Text('AI Subtitle Mini')),
-          ],
-        ),
-        content: SingleChildScrollView(
+      builder: (ctx) {
+        final content = Padding(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              const Row(
+                children: [
+                  Icon(Icons.subtitles_rounded),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'AI Subtitle Mini',
+                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
               Text(
-                'Version 2.0.2',
+                'Version ${AppUpdateService.currentVersion}',
                 style: theme.textTheme.labelLarge?.copyWith(
                   color: theme.colorScheme.primary,
                   fontWeight: FontWeight.w600,
@@ -379,50 +427,59 @@ class SettingsScreen extends ConsumerWidget {
                   fontStyle: FontStyle.italic,
                 ),
               ),
+              const SizedBox(height: 16),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    TextButton(
+                      onPressed: () {
+                        AppHaptics.selection();
+                        Clipboard.setData(const ClipboardData(text: repoUrl));
+                        Navigator.of(ctx).pop();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('GitHub URL copied to clipboard'),
+                          ),
+                        );
+                      },
+                      child: const Text('Copy URL'),
+                    ),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        Navigator.of(ctx).pop();
+                        await ExternalUrlLauncher.openUrl(context, repoUrl);
+                      },
+                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                      label: const Text('Open GitHub'),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Clipboard.setData(const ClipboardData(text: repoUrl));
-              Navigator.of(ctx).pop();
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('GitHub URL copied to clipboard')),
-              );
-            },
-            child: const Text('Copy URL'),
+        );
+
+        if (glassOn) {
+          return Dialog(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: GlassAwareDialogSurface(child: content),
+            ),
+          );
+        }
+        return Dialog(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: content,
           ),
-          FilledButton.icon(
-            onPressed: () async {
-              Navigator.of(ctx).pop();
-              try {
-                if (Platform.isAndroid) {
-                  await const MethodChannel('com.aisubtitle/hardware')
-                      .invokeMethod('openExternalUrl', {'url': repoUrl});
-                } else if (Platform.isWindows) {
-                  await Process.run('cmd', ['/c', 'start', '', repoUrl]);
-                } else if (Platform.isLinux) {
-                  await Process.run('xdg-open', [repoUrl]);
-                } else if (Platform.isMacOS) {
-                  await Process.run('open', [repoUrl]);
-                }
-              } catch (_) {
-                await Clipboard.setData(const ClipboardData(text: repoUrl));
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('GitHub URL copied to clipboard'),
-                    ),
-                  );
-                }
-              }
-            },
-            icon: const Icon(Icons.open_in_new_rounded, size: 18),
-            label: const Text('Open GitHub'),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -437,6 +494,88 @@ class SettingsScreen extends ConsumerWidget {
           color: theme.colorScheme.primary,
         ),
       ),
+    );
+  }
+}
+
+class _UpdateControlsSection extends StatefulWidget {
+  const _UpdateControlsSection();
+
+  @override
+  State<_UpdateControlsSection> createState() => _UpdateControlsSectionState();
+}
+
+class _UpdateControlsSectionState extends State<_UpdateControlsSection> {
+  bool _dontShowAgain = false;
+  bool _checking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPref();
+  }
+
+  Future<void> _loadPref() async {
+    final val = await AppUpdateService.isDontShowAgain();
+    if (mounted) setState(() => _dontShowAgain = val);
+  }
+
+  Future<void> _checkNow() async {
+    if (_checking) return;
+    AppHaptics.light();
+    setState(() => _checking = true);
+    final info = await AppUpdateService.checkForUpdate(force: true);
+    if (!mounted) return;
+    setState(() => _checking = false);
+
+    if (info != null) {
+      await showSarcasticUpdateDialog(context, info);
+      await _loadPref();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Plot twist: you are already on the latest release (v${AppUpdateService.currentVersion}).',
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.notifications_active_outlined),
+          title: const Text('Daily GitHub Update Popups'),
+          subtitle: const Text(
+            'Check GitHub once per day when online and warn you sarcastically',
+          ),
+          value: !_dontShowAgain,
+          onChanged: (enabled) async {
+            AppHaptics.selection();
+            await AppUpdateService.setDontShowAgain(!enabled);
+            if (mounted) setState(() => _dontShowAgain = !enabled);
+          },
+        ),
+        const Divider(height: 12),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: _checking
+              ? const SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2.2),
+                )
+              : const Icon(Icons.system_update_alt_rounded),
+          title: const Text('Check for Updates Now'),
+          subtitle: const Text('Checks latest release on GitHub'),
+          trailing: const Icon(Icons.refresh_rounded),
+          onTap: _checking ? null : _checkNow,
+        ),
+      ],
     );
   }
 }

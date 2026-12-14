@@ -6,10 +6,15 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:ai_subtitle_studio/app/app.dart';
 import 'package:ai_subtitle_studio/app/theme/app_theme.dart';
+import 'package:ai_subtitle_studio/app/theme/liquid_glass_chrome.dart';
+import 'package:ai_subtitle_studio/core/services/app_update_service.dart';
+import 'package:ai_subtitle_studio/core/utils/app_haptics.dart';
 import 'package:ai_subtitle_studio/data/remote/ai_server_client.dart';
+import 'package:ai_subtitle_studio/features/shared/widgets/update_dialog.dart';
 import 'package:ai_subtitle_studio/domain/entities/performance_profile.dart';
 import 'package:ai_subtitle_studio/domain/entities/server_config.dart';
 import 'package:ai_subtitle_studio/domain/entities/subtitle_cue.dart';
@@ -665,6 +670,176 @@ void main() {
         await tmpDir.delete(recursive: true);
         HttpOverrides.global = prev;
       }
+    });
+  });
+
+  group('GitHub Update Checker, Guide URLs, Liquid Glass & Haptics', () {
+    test('compareSemver compares versions accurately', () {
+      expect(AppUpdateService.compareSemver('v2.0.4', '2.0.3'), greaterThan(0));
+      expect(AppUpdateService.compareSemver('2.1.0', '2.0.3'), greaterThan(0));
+      expect(AppUpdateService.compareSemver('v2.0.3', '2.0.3'), 0);
+      expect(AppUpdateService.compareSemver('2.0.2', '2.0.3'), lessThan(0));
+    });
+
+    test('checkForUpdate throttles daily, honors Dont show again, and forces check', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      final mockDio = Dio();
+      mockDio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'tag_name': 'v2.0.4',
+                  'html_url': 'https://github.com/margacis2/AI_Subtitle_mini/releases/tag/v2.0.4',
+                  'body': 'Fixed more bugs.',
+                  'assets': [
+                    {
+                      'name': 'app-arm64-v8a-release.apk',
+                      'browser_download_url':
+                          'https://github.com/margacis2/AI_Subtitle_mini/releases/download/v2.0.4/app-arm64-v8a-release.apk',
+                    },
+                  ],
+                },
+              ),
+            );
+          },
+        ),
+      );
+
+      final t0 = DateTime(2026, 12, 15, 10, 0);
+      final first = await AppUpdateService.checkForUpdate(
+        dioOverride: mockDio,
+        prefsOverride: prefs,
+        currentVersionOverride: '2.0.3',
+        nowOverride: t0,
+      );
+      expect(first, isNotNull);
+      expect(first!.latestTag, 'v2.0.4');
+      expect(first.downloadUrl, contains('app-arm64-v8a-release.apk'));
+
+      // Same day without force -> throttled to null
+      final sameDay = await AppUpdateService.checkForUpdate(
+        dioOverride: mockDio,
+        prefsOverride: prefs,
+        currentVersionOverride: '2.0.3',
+        nowOverride: t0.add(const Duration(hours: 6)),
+      );
+      expect(sameDay, isNull);
+
+      // Next day -> returns update again
+      final nextDay = await AppUpdateService.checkForUpdate(
+        dioOverride: mockDio,
+        prefsOverride: prefs,
+        currentVersionOverride: '2.0.3',
+        nowOverride: t0.add(const Duration(hours: 25)),
+      );
+      expect(nextDay, isNotNull);
+
+      // Don't show again suppresses auto-check even next day
+      await AppUpdateService.setDontShowAgain(true, prefsOverride: prefs);
+      final suppressed = await AppUpdateService.checkForUpdate(
+        dioOverride: mockDio,
+        prefsOverride: prefs,
+        currentVersionOverride: '2.0.3',
+        nowOverride: t0.add(const Duration(hours: 60)),
+      );
+      expect(suppressed, isNull);
+
+      // Force manual check still returns update
+      final forced = await AppUpdateService.checkForUpdate(
+        force: true,
+        dioOverride: mockDio,
+        prefsOverride: prefs,
+        currentVersionOverride: '2.0.3',
+        nowOverride: t0.add(const Duration(hours: 60)),
+      );
+      expect(forced, isNotNull);
+    });
+
+    test('Server and Cloud guide URLs match repository links', () {
+      expect(
+        AppUpdateService.serverSetupGuideUrl,
+        'https://github.com/margacis2/AI_Subtitle_mini/blob/main/docs/SERVER_SETUP_GUIDE.md',
+      );
+      expect(
+        AppUpdateService.cloudProviderComparisonUrl,
+        'https://github.com/margacis2/AI_Subtitle_mini/blob/main/CLOUD_PROVIDER_COMPARISON.md',
+      );
+    });
+
+    test('UserSettings and AppTheme support Apple Liquid Glass & Haptics', () {
+      final initial = const UserSettings();
+      expect(initial.useLiquidGlass, isFalse);
+      expect(initial.enableHaptics, isTrue);
+
+      final updated = initial.copyWith(useLiquidGlass: true, enableHaptics: false);
+      final roundtrip = UserSettings.fromMap(updated.toMap());
+      expect(roundtrip.useLiquidGlass, isTrue);
+      expect(roundtrip.enableHaptics, isFalse);
+
+      final glassDark = AppTheme.themeFor(
+        isDark: true,
+        isAmoled: false,
+        useLiquidGlass: true,
+      );
+      expect(glassDark.scaffoldBackgroundColor, Colors.transparent);
+      expect(glassDark.extension<LiquidGlassThemeConfig>()?.enabled, isTrue);
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(settingsProvider.notifier);
+      notifier.setUseLiquidGlass(true);
+      notifier.setEnableHaptics(false);
+      expect(container.read(settingsProvider).useLiquidGlass, isTrue);
+      expect(container.read(settingsProvider).enableHaptics, isFalse);
+      expect(AppHaptics.enabled, isFalse);
+      notifier.setEnableHaptics(true);
+      expect(AppHaptics.enabled, isTrue);
+    });
+
+    testWidgets('Sarcastic update popup shows Update Now, Update Later & Dont show again', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      const info = AppUpdateInfo(
+        currentVersion: '2.0.3',
+        latestTag: 'v2.0.4',
+        latestVersion: '2.0.4',
+        releaseUrl: 'https://github.com/margacis2/AI_Subtitle_mini/releases/tag/v2.0.4',
+        releaseNotes: 'Better subtitles and fewer bugs.',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.themeFor(isDark: true, isAmoled: false, useLiquidGlass: false),
+          home: Builder(
+            builder: (ctx) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () => showSarcasticUpdateDialog(ctx, info),
+                child: const Text('Trigger'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Trigger'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Oh look, v2.0.4 exists.'), findsOneWidget);
+      expect(find.text("Don't show again (I enjoy vintage bugs)"), findsOneWidget);
+      expect(find.text('Update Later'), findsOneWidget);
+      expect(find.text('Update Now'), findsOneWidget);
+
+      await tester.tap(find.text("Don't show again (I enjoy vintage bugs)"));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Update Later'));
+      await tester.pumpAndSettle();
+
+      expect(await AppUpdateService.isDontShowAgain(), isTrue);
     });
   });
 }

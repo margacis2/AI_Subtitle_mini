@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="assets/images/app_logo.png" width="110" alt="AI Subtitle Mini 2.0.2 logo" />
+<img src="assets/images/app_logo.png" width="110" alt="AI Subtitle Mini 2.0.3 logo" />
 
-# AI Subtitle Mini 2.0.2
+# AI Subtitle Mini 2.0.3
 
 **A local-first, AI-powered subtitle creation, translation, and editing studio.**
 
 Transcribe audio and video with Whisper, translate subtitles with offline neural models, edit subtitle cues with synchronized Media3 playback, and optionally use cloud, Colab/Kaggle notebooks, or self-hosted inference.
 
-[![Version](https://img.shields.io/badge/Version-2.0.2-6366F1)](https://github.com/margacis2/AI_Subtitle_mini/releases/tag/v2.0.2)
+[![Version](https://img.shields.io/badge/Version-2.0.3-6366F1)](https://github.com/margacis2/AI_Subtitle_mini/releases/tag/v2.0.3)
 [![Flutter](https://img.shields.io/badge/Flutter-Application-02569B?logo=flutter&logoColor=white)](https://flutter.dev/)
 [![Dart](https://img.shields.io/badge/Dart-UI_%26_Logic-0175C2?logo=dart&logoColor=white)](https://dart.dev/)
 [![C++17](https://img.shields.io/badge/C%2B%2B17-whisper.cpp-00599C?logo=cplusplus&logoColor=white)](https://isocpp.org/)
@@ -22,7 +22,7 @@ Transcribe audio and video with Whisper, translate subtitles with offline neural
 
 ---
 
-## Screenshots (v2.0.2)
+## Screenshots (v2.0.3)
 
 | Home | Media Library | Create | Processing | Settings |
 | :---: | :---: | :---: | :---: | :---: |
@@ -93,10 +93,13 @@ The repository's device test report records a successful offline English-to-Tami
 
 Available file access depends on Android storage permissions and the files selected through Android's Storage Access Framework.
 
-### Themes & appearance
+### Themes, Liquid Glass, Haptics & Updates
 
 - Unified Material 3 design system across all screens, dialogs, bottom sheets, and navigation.
 - Four independent brightness options: **System Default**, **Light**, **Dark**, and **AMOLED Pure Black (`#000000`)**.
+- Optional **Apple Liquid Glass** mode in Settings (`liquid_glass_widgets`): renders a translucent floating `GlassTabBar.bottom` dock, `StudioAppBar`, specular card borders, `GlassAwareDialogSurface` modals, and a luminous ambient backdrop across the app.
+- Built-in **Haptic Feedback** across navigation, toggles, player controls, and actions (with a toggle in Settings).
+- **Daily GitHub Update Checker**: Checks GitHub Releases once per day when online with a sarcastic popup (`Update Now`, `Update Later`, and `Don't show again` checkbox), plus manual update checking and About info (`@margacis2`) in Settings.
 
 ### Optional cloud and remote processing
 
@@ -296,15 +299,16 @@ For Termux limitations, Colab tunnelling, API details, and further configuration
 
 ## Test status
 
-The repository's implementation and device reports document the following results for the `2.0.2` build:
+The repository's implementation and device reports document the following results for the `2.0.3` build:
 
 | Check | Reported result |
 |---|---|
-| Flutter automated tests | 67 / 67 passed |
+| Flutter automated tests | 72 / 72 passed |
 | Flutter static analysis | 0 errors and 0 warnings |
 | ARM64 release APK installation | Successful on a physical Android device |
 | Offline English-to-Tamil ONNX translation | 15 / 15 subtitle cues completed |
-| Theme switching | Verified on device (Light / Dark / AMOLED) |
+| Apple Liquid Glass & Theme switching | Verified on device (Light / Dark / AMOLED + Liquid Glass) |
+| About, Guide links & GitHub update check | Verified (`compareSemver`, daily throttle, widget popup test + device check) |
 | Video playback UI | Verified in portrait and landscape |
 | Cloud/browser transcription screen | Verified |
 | Windows desktop release build | Not verified; Visual Studio toolchain was unavailable |
@@ -315,9 +319,9 @@ These are results from the project's reports, not a guarantee that every device,
 
 | ABI | Reported size |
 |---|---:|
-| ARM64-v8a | 28.1 MB |
-| ARMv7 | 34.1 MB |
-| x86_64 | 23.6 MB |
+| ARM64-v8a | 28.6 MB |
+| ARMv7 | 34.7 MB |
+| x86_64 | 24.1 MB |
 
 APK sizes can change with source code, dependencies, model packaging, and build configuration.
 

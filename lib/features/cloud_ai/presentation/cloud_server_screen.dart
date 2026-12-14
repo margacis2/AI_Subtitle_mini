@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
+import '../../../app/theme/liquid_glass_chrome.dart';
+import '../../../core/services/app_update_service.dart';
+import '../../../core/utils/app_haptics.dart';
+import '../../../core/utils/external_url_launcher.dart';
 import '../../../data/database/app_database.dart';
 import '../../../data/remote/ai_server_client.dart';
 import '../../../domain/entities/performance_profile.dart';
@@ -290,6 +294,21 @@ class _CloudServerScreenState extends ConsumerState<CloudServerScreen> {
                 ),
               ),
             ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  ExternalUrlLauncher.openUrl(
+                    context,
+                    AppUpdateService.serverSetupGuideUrl,
+                  );
+                },
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: const Text('Open Full Server Setup Guide (GitHub)'),
+              ),
+            ),
           ],
         ),
       ),
@@ -303,18 +322,32 @@ class _CloudServerScreenState extends ConsumerState<CloudServerScreen> {
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: StudioAppBar(
         title: const Text('AI Execution & Remote Servers'),
         actions: [
           IconButton(
+            icon: const Icon(Icons.open_in_new_rounded),
+            tooltip: 'Open Server Setup Guide (GitHub)',
+            onPressed: () => ExternalUrlLauncher.openUrl(
+              context,
+              AppUpdateService.serverSetupGuideUrl,
+            ),
+          ),
+          IconButton(
             icon: const Icon(Icons.menu_book_rounded),
             tooltip: 'PC / Termux / Colab Setup Guide',
-            onPressed: _showSetupGuide,
+            onPressed: () {
+              AppHaptics.light();
+              _showSetupGuide();
+            },
           ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openEditorSheet(),
+        onPressed: () {
+          AppHaptics.light();
+          _openEditorSheet();
+        },
         icon: const Icon(Icons.add_rounded),
         label: const Text('Add Server'),
       ),
@@ -376,20 +409,30 @@ class _CloudServerScreenState extends ConsumerState<CloudServerScreen> {
             ),
           ),
           const SizedBox(height: 20),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Text(
+            'CONFIGURED ENDPOINTS',
+            style: theme.textTheme.labelMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+              color: theme.colorScheme.primary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
             children: [
-              Text(
-                'CONFIGURED ENDPOINTS',
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: theme.colorScheme.primary,
-                ),
-              ),
               TextButton.icon(
                 onPressed: _showSetupGuide,
                 icon: const Icon(Icons.terminal_rounded, size: 16),
-                label: const Text('Server Setup Guide'),
+                label: const Text('Quick Guide'),
+              ),
+              TextButton.icon(
+                onPressed: () => ExternalUrlLauncher.openUrl(
+                  context,
+                  AppUpdateService.serverSetupGuideUrl,
+                ),
+                icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                label: const Text('Server Setup Guide (GitHub)'),
               ),
             ],
           ),

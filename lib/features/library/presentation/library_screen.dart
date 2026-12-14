@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import '../../../app/theme/app_tokens.dart';
+import '../../../app/theme/liquid_glass_chrome.dart';
 import '../../../data/database/app_database.dart';
 import '../../../data/serializers/ass_serializer.dart';
 import '../../../data/serializers/srt_serializer.dart';
@@ -502,7 +503,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: StudioAppBar(
         title: Text(_multiSelect ? '${_selectedUris.length} Selected' : 'Media Library'),
         actions: [
           if (_multiSelect) ...[

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/platform/device_info_service.dart';
+import '../core/utils/app_haptics.dart';
 import '../data/database/app_database.dart';
 import '../domain/entities/benchmark_record.dart';
 import '../domain/entities/performance_profile.dart';
@@ -60,6 +61,7 @@ class UserSettingsNotifier extends Notifier<UserSettings> {
   void setOutputMode(SubtitleOutputMode mode) => updateSettings(state.copyWith(defaultOutputMode: mode));
   void setAppLocale(String code) => updateSettings(state.copyWith(appLocaleCode: code, hasSelectedAppLanguage: true));
   void setBrightnessPreference(AppBrightnessPreference pref) {
+    AppHaptics.selection();
     final mode = switch (pref) {
       AppBrightnessPreference.light => ThemeMode.light,
       AppBrightnessPreference.system => ThemeMode.system,
@@ -69,6 +71,17 @@ class UserSettingsNotifier extends Notifier<UserSettings> {
       brightnessPreference: pref,
       themeMode: mode,
     ));
+  }
+
+  void setUseLiquidGlass(bool enabled) {
+    AppHaptics.selection();
+    updateSettings(state.copyWith(useLiquidGlass: enabled));
+  }
+
+  void setEnableHaptics(bool enabled) {
+    AppHaptics.enabled = enabled;
+    if (enabled) AppHaptics.selection();
+    updateSettings(state.copyWith(enableHaptics: enabled));
   }
 }
 

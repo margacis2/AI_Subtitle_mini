@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 import 'widgets/studio_video_player.dart';
 
+import '../../../app/theme/liquid_glass_chrome.dart';
 import '../../../core/utilities/timestamp_utils.dart';
 import '../../../data/database/app_database.dart';
 import '../../../domain/entities/performance_profile.dart';
@@ -1114,7 +1115,7 @@ class _SubtitleEditorScreenState extends ConsumerState<SubtitleEditorScreen> {
     return Scaffold(
       appBar: _isFullscreen
           ? null
-          : AppBar(
+          : StudioAppBar(
               title: Text(_project?.name ?? 'Subtitle Editor', maxLines: 1, overflow: TextOverflow.ellipsis),
               actions: [
                 IconButton(

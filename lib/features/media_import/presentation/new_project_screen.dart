@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import '../../../app/theme/app_tokens.dart';
+import '../../../app/theme/liquid_glass_chrome.dart';
 import '../../../data/database/app_database.dart';
 import '../../../data/serializers/ass_serializer.dart';
 import '../../../data/serializers/srt_serializer.dart';
@@ -335,7 +336,7 @@ class _NewProjectScreenState extends ConsumerState<NewProjectScreen> {
     );
 
     return Scaffold(
-      appBar: AppBar(title: const Text('New Transcription')),
+      appBar: const StudioAppBar(title: Text('New Transcription')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [

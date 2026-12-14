@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../app/theme/liquid_glass_chrome.dart';
 import '../../../core/platform/device_info_service.dart';
 import '../../../data/database/app_database.dart';
 import '../../../native/storage/android_storage_service.dart';
@@ -15,7 +16,7 @@ class DiagnosticsScreen extends ConsumerWidget {
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: StudioAppBar(
         title: const Text('Hardware & Resource Monitor'),
         actions: [
           IconButton(

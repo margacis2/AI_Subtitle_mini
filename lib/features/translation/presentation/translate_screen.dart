@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../app/theme/liquid_glass_chrome.dart';
 import '../../../core/utilities/timestamp_utils.dart';
 import '../../../data/serializers/ass_serializer.dart';
 import '../../../data/serializers/srt_serializer.dart';
@@ -354,7 +355,7 @@ class _TranslateScreenState extends ConsumerState<TranslateScreen> with SingleTi
     final isPackInstalled = matchingPack != null && matchingPack.isInstalled;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: StudioAppBar(
         title: const Text('Neural Translation Studio'),
         bottom: TabBar(
           controller: _tabController,

@@ -58,6 +58,8 @@ class UserSettings {
   final String appLocaleCode;
   final bool hasSelectedAppLanguage;
   final AppBrightnessPreference brightnessPreference;
+  final bool useLiquidGlass;
+  final bool enableHaptics;
 
   const UserSettings({
     this.themeMode = ThemeMode.dark,
@@ -79,6 +81,8 @@ class UserSettings {
     this.appLocaleCode = 'en',
     this.hasSelectedAppLanguage = false,
     this.brightnessPreference = AppBrightnessPreference.dark,
+    this.useLiquidGlass = false,
+    this.enableHaptics = true,
   });
 
   UserSettings copyWith({
@@ -103,6 +107,8 @@ class UserSettings {
     String? appLocaleCode,
     bool? hasSelectedAppLanguage,
     AppBrightnessPreference? brightnessPreference,
+    bool? useLiquidGlass,
+    bool? enableHaptics,
   }) {
     return UserSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -124,6 +130,8 @@ class UserSettings {
       appLocaleCode: appLocaleCode ?? this.appLocaleCode,
       hasSelectedAppLanguage: hasSelectedAppLanguage ?? this.hasSelectedAppLanguage,
       brightnessPreference: brightnessPreference ?? this.brightnessPreference,
+      useLiquidGlass: useLiquidGlass ?? this.useLiquidGlass,
+      enableHaptics: enableHaptics ?? this.enableHaptics,
     );
   }
 
@@ -148,6 +156,8 @@ class UserSettings {
       'appLocaleCode': appLocaleCode,
       'hasSelectedAppLanguage': hasSelectedAppLanguage ? 1 : 0,
       'brightnessPreference': brightnessPreference.name,
+      'useLiquidGlass': useLiquidGlass ? 1 : 0,
+      'enableHaptics': enableHaptics ? 1 : 0,
     };
   }
 
@@ -198,6 +208,8 @@ class UserSettings {
       appLocaleCode: (map['appLocaleCode'] as String?) ?? 'en',
       hasSelectedAppLanguage: map['hasSelectedAppLanguage'] == 1 || map['hasSelectedAppLanguage'] == true,
       brightnessPreference: parseBrightness(map),
+      useLiquidGlass: map['useLiquidGlass'] == 1 || map['useLiquidGlass'] == true,
+      enableHaptics: map['enableHaptics'] == null ? true : (map['enableHaptics'] == 1 || map['enableHaptics'] == true),
     );
   }
 }

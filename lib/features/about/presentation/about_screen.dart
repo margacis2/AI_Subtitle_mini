@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import '../../../app/theme/liquid_glass_chrome.dart';
+import '../../../core/services/app_update_service.dart';
+import '../../../core/utils/external_url_launcher.dart';
 
 class AboutScreen extends StatelessWidget {
   const AboutScreen({super.key});
@@ -8,8 +11,8 @@ class AboutScreen extends StatelessWidget {
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('About & Privacy'),
+      appBar: const StudioAppBar(
+        title: Text('About & Privacy'),
       ),
       body: ListView(
         padding: const EdgeInsets.all(20),
@@ -36,13 +39,21 @@ class AboutScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 const Text(
-                  'AI Subtitle Mini 2.0',
+                  'AI Subtitle Mini',
                   style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Version 2.0.0 (Hybrid C++ · Rust · Kotlin · Flutter)',
+                  'Version ${AppUpdateService.currentVersion} (Hybrid C++ · Rust · Kotlin · Flutter)',
                   style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'GitHub: @margacis2',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ],
             ),
@@ -95,6 +106,19 @@ class AboutScreen extends StatelessWidget {
                       applicationIcon: const Icon(Icons.subtitles_rounded),
                     );
                   },
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.bug_report_outlined),
+                  title: const Text('GitHub Repository & Bug Fixes'),
+                  subtitle: const Text(
+                    'https://github.com/margacis2/AI_Subtitle_mini — This app still has too many bugs; if interested, please help fix them!',
+                  ),
+                  trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                  onTap: () => ExternalUrlLauncher.openUrl(
+                    context,
+                    'https://github.com/margacis2/AI_Subtitle_mini',
+                  ),
                 ),
                 const Divider(height: 1),
                 const ListTile(
