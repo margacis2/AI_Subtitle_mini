@@ -1,27 +1,28 @@
+<div align="center">
+
+<img src="assets/images/app_logo.png" width="110" alt="AI Subtitle Mini 2.0.2 logo" />
+
 # AI Subtitle Mini 2.0.2
 
-<p align="center">
-  <img src="assets/images/app_logo.png" width="120" alt="AI Subtitle Mini 2.0.2 logo" />
-</p>
+**A local-first, AI-powered subtitle creation, translation, and editing studio.**
 
-<h3 align="center">Hybrid Native Android Subtitle Studio — Flutter · C++17 · Rust · Kotlin</h3>
+Transcribe audio and video with Whisper, translate subtitles with offline neural models, edit subtitle cues with synchronized Media3 playback, and optionally use cloud, Colab/Kaggle notebooks, or self-hosted inference.
 
-<p align="center">
-  On-device Whisper AI transcription, verified offline NLLB-200 &amp; free online subtitle translation, synchronized Media3 video editing, SAF/MediaStore file browsing, Cloud/Kaggle/Colab workflows, and optional User-Hosted GPU server inference.
-</p>
+[![Version](https://img.shields.io/badge/Version-2.0.2-6366F1)](https://github.com/margacis2/AI_Subtitle_mini/releases/tag/v2.0.2)
+[![Flutter](https://img.shields.io/badge/Flutter-Application-02569B?logo=flutter&logoColor=white)](https://flutter.dev/)
+[![Dart](https://img.shields.io/badge/Dart-UI_%26_Logic-0175C2?logo=dart&logoColor=white)](https://dart.dev/)
+[![C++17](https://img.shields.io/badge/C%2B%2B17-whisper.cpp-00599C?logo=cplusplus&logoColor=white)](https://isocpp.org/)
+[![Rust](https://img.shields.io/badge/Rust-Orchestrator-DEA584?logo=rust&logoColor=black)](https://www.rust-lang.org/)
+[![Kotlin](https://img.shields.io/badge/Kotlin-Android_Platform-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
+[![Python](https://img.shields.io/badge/Python-Optional_Server-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Android](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=black)](https://www.android.com/)
+[![License](https://img.shields.io/badge/License-See%20Repository-lightgrey)](LICENSE)
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Version-2.0.2-6366F1" alt="Version 2.0.2" />
-  <img src="https://img.shields.io/badge/Flutter-Dart-02569B?logo=flutter" alt="Flutter" />
-  <img src="https://img.shields.io/badge/Native-C%2B%2B17_whisper.cpp-00599C" alt="C++17 whisper.cpp" />
-  <img src="https://img.shields.io/badge/Orchestrator-Rust-DEA584" alt="Rust" />
-  <img src="https://img.shields.io/badge/Android-Kotlin_SAF_%26_Media3-7F52FF" alt="Kotlin" />
-  <img src="https://img.shields.io/badge/License-MIT-10B981" alt="License" />
-</p>
+</div>
 
 ---
 
-## Screenshots (v2.0.0)
+## Screenshots (v2.0.2)
 
 | Home | Media Library | Create | Processing | Settings |
 | :---: | :---: | :---: | :---: | :---: |
@@ -29,77 +30,328 @@
 
 ---
 
-## What's New in 2.0.2
+## About
 
-- **Unified Material 3 Theme System**: Four independent brightness modes (**System Default**, **Light**, **Dark**, **AMOLED Pure Black `#000000`**) applied globally across all screens, dialogs, bottom sheets, and navigation without requiring a restart (removed Liquid Glass and separate Material UI toggles).
-- **Verified Offline NLLB-200 Translation**: Fixed Hugging Face LFS tokenizer download, `eosTokenId=2` decoder start, empty `past_key_values` fallback, and searchable Source & Target language selectors supporting 25+ languages (`EN → TA`, `TA → EN`, `EN → HI`, `EN → FR`, `EN → JA`, `EN → KO`, etc.) with cue-level fault recovery.
-- **Segmented Parallel Downloader (`SegmentedDownloader`)**: Unified 3-part concurrent HTTP Range downloader (with single-stream fallback) for Whisper models and offline translation packs, reporting real MB/s speed, ETA, active/completed parts, and pause/resume/recovery.
-- **Cloud, Notebook & Browser Transcription**: Dedicated Cloud Transcription hub with **Google Colab** (`colab/AI_Subtitle_Mini_2_Colab.ipynb`), **Kaggle Notebooks** (`kaggle/AI_Subtitle_Mini_2_Kaggle.ipynb`), external browser tools (`EarScribe`, `Whisper Web`, `Whisper Online`, `SoundTools`), and unified SRT/VTT import.
-- **Desktop Mouse & Scroll Support**: Global `AppDesktopScrollBehavior` with mouse-wheel, trackpad, visible scrollbars, and `DesktopResponsiveBody` width constraints.
-- **Hybrid Native Engine**:
-  - **C++17 (`whisper.cpp`)**: Local speech recognition with ARM64 NEON optimization, VAD silence skipping, chunked processing, and cached model loading (`tiny`, `base`, `small`, `medium`, quantized `Q5_1`/`INT8`).
-  - **Rust (`libai_sub_rust.so`)**: Memory-safe batch queue scheduling, adaptive thermal/battery policies, SHA-256 verification, and crash recovery.
-  - **Kotlin**: MediaStore indexing, Storage Access Framework (`ACTION_OPEN_DOCUMENT` / `ACTION_OPEN_DOCUMENT_TREE` with persistable permissions), `content://` URI materialization, Android Keystore-backed secret storage, foreground service, and thermal/RAM diagnostics.
-  - **Flutter + Riverpod + GoRouter**: Adaptive 5-tab Studio Shell (`Home`, `Library`, `Create`, `Processing`, `Settings`), warm route transitions, and first-launch App Language selection.
-- **In-App Media Library**: Browse device videos (with thumbnails, duration, resolution), audio files, subtitle files (`SRT`, `VTT`, `ASS`, `TXT`), and SAF-granted folders with search, sort, filters, grid/list view, and multi-select batch queuing.
-- **Rebuilt Video Player (`StudioVideoPlayer`)**: Backed by AndroidX Media3 ExoPlayer (`video_player`), supporting both file paths and `content://` URIs, `-5s`/`+5s` seek, `0.5x`–`2.0x` playback speed, mute toggle, subtitle CC visibility toggle, buffering/error retry UI, immersive fullscreen, and isolated playhead updates.
-- **Genuine Weighted Real-Time Progress**: Event-driven `PipelineProgressTracker` across inspection, FFmpeg extraction, Whisper chunks, translation cues, and subtitle formatting — no hardcoded stage jumps.
-- **Expanded Speech & Translation Support**:
-  - **99-language Whisper catalogue** with native names, search, recent history, and `.en` model restrictions.
-  - **Offline Neural Packs**: Quantized ONNX OPUS-MT pairs and multilingual NLLB-200 (`ko → ta`, `ja → hi`, etc.).
-  - **Free Online Translation**: Built-in zero-API-key online translation directly inside the Subtitle Editor.
-- **Cloud API & User-Hosted Server (`server/app.py`)**: Async job protocol (`/health`, `/v1/capabilities`, `/v1/jobs`, `/v1/jobs/{job_id}`, `/v1/jobs/{job_id}/events`, `/v1/jobs/{job_id}/cancel`, `/v1/translate`) plus OpenAI-compatible endpoints, with upload consent prompts and streaming multipart uploads.
+AI Subtitle Mini is a subtitle application built with Flutter and native Android components. It combines on-device speech recognition, neural machine translation, subtitle editing, and video playback in one workflow.
 
----
+The app is designed around local processing: users can run supported AI models on their device without sending media to a cloud service. Optional integrations are available for users who want to use a remote GPU, a personal server, or an external browser-based transcription service.
 
-## Architecture
+> **Privacy note:** Local processing does not require uploading media. If you choose a cloud notebook, external website, or remote server, the media you send to that service leaves your device and is subject to that provider's policies.
 
-```text
-lib/
-├── app/            # Theme (Studio & Liquid Glass), GoRouter transitions, 5-tab MainShell
-├── core/           # Platform bridges, device diagnostics, Keystore secure storage
-├── data/           # SQLite v5 migrations, serializers (SRT/VTT/ASS/TXT), remote client
-├── domain/         # Entities, JobScheduler, PipelineProgressTracker, LanguageCatalogueService
-├── features/       # Home, Library, Create, Processing, Subtitle Editor, Models, Cloud AI, Settings
-└── native/         # FFI bindings (C++ Whisper, Rust scheduler), FFmpeg extractor, MediaLibraryService
+## Features
 
-android/
-├── app/src/main/kotlin/.../   # MainActivity, MediaLibraryService, ForegroundService
-└── native/
-    ├── cpp/                   # C++17 whisper.cpp + VAD + JNI bridge
-    └── rust/                  # Rust queue & SHA-256 FFI library
+### Speech-to-text transcription
 
-server/
-├── app.py                     # Optional FastAPI server (Faster-Whisper + CTranslate2)
-└── requirements.txt           # Pinned Python dependencies
-```
+- Whisper-based speech recognition using `whisper.cpp`.
+- Native C++17 inference engine with ARM64 NEON optimization.
+- Available model families include Tiny, Base, Small, and Medium; actual availability depends on the model files installed on the device.
+- Automatic language detection and optional language selection.
+- Voice Activity Detection in both on-device and Faster-Whisper server workflows.
+- Audio and video media workflows.
 
----
+### Offline & online subtitle translation
 
-## Build & Installation
+- ONNX Runtime-based offline translation.
+- NLLB-200 multilingual model support with searchable source- and target-language selection.
+- Segmented parallel model downloader with pause/resume, real MB/s speed, and ETA.
+- Optional free online subtitle translation inside the Subtitle Editor.
+- Quantized model support where a compatible model pack is provided.
 
-### Prebuilt APKs
-Download the matching APK from the [GitHub Releases](https://github.com/margacis2/AI_Subtitle_mini/releases) page:
-- `app-arm64-v8a-release.apk` (Recommended for modern 64-bit Android phones)
-- `app-armeabi-v7a-release.apk` (32-bit ARM devices)
-- `app-x86_64-release.apk` (Emulators / x86_64 devices)
+The repository's device test report records a successful offline English-to-Tamil translation run covering 15 subtitle cues. Other language pairs should be considered model-dependent unless separately tested.
 
-> **Upgrading from v1.x (Important)**: If you encounter **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`** or **"App not installed as package conflicts with an existing package"** when installing `v2.0.0` over a previous `v1.x` build, export any `.srt` files you need, uninstall the previous version once, and then install `v2.0.0`:
+### Subtitle editor
+
+- Import existing subtitle files.
+- Edit subtitle text and cue timing.
+- Translate subtitle cues.
+- Preview subtitles with synchronized video playback.
+- Export supported subtitle formats.
+
+| Format | Import | Export |
+|---|:---:|:---:|
+| SRT | Yes | Yes |
+| VTT | Yes | Yes |
+| ASS | Yes | Yes |
+| TXT | Yes | Yes |
+
+### Video playback
+
+- AndroidX Media3 / ExoPlayer-based playback.
+- Responsive subtitle overlay and visibility (`CC`) control.
+- Fullscreen playback.
+- Playback speed controls (`0.5x`–`2.0x`).
+- Five-second seek controls (`-5s` / `+5s`).
+- Mute control.
+- Portrait and landscape layouts.
+
+### Media and batch workflow
+
+- Browse supported media and subtitle files via MediaStore & SAF.
+- Select files for processing.
+- Queue and batch-processing workflows with selection controls.
+- Import subtitle files into the editor.
+
+Available file access depends on Android storage permissions and the files selected through Android's Storage Access Framework.
+
+### Themes & appearance
+
+- Unified Material 3 design system across all screens, dialogs, bottom sheets, and navigation.
+- Four independent brightness options: **System Default**, **Light**, **Dark**, and **AMOLED Pure Black (`#000000`)**.
+
+### Optional cloud and remote processing
+
+AI Subtitle Mini includes a Cloud & Browser Transcription area with integrations for:
+
+| Service | Workflow |
+|---|---|
+| Google Colab | Run [colab/AI_Subtitle_Mini_2_Colab.ipynb](colab/AI_Subtitle_Mini_2_Colab.ipynb) on a cloud runtime |
+| Kaggle Notebooks | Run [kaggle/AI_Subtitle_Mini_2_Kaggle.ipynb](kaggle/AI_Subtitle_Mini_2_Kaggle.ipynb) using Kaggle resources |
+| EarScribe | Open the external browser service |
+| Whisper Web | Open the external browser service |
+| Whisper Online | Open the external browser service |
+| SoundTools | Open the external browser service |
+
+These integrations open external services; they do not mean that the app automatically uploads media to them. You choose and perform the upload in the external service, then import the generated SRT/VTT back into the app.
+
+Cloud GPU availability, quotas, account requirements, file limits, and privacy policies are controlled by each provider and may change.
+
+### Self-hosted inference server
+
+The repository includes an optional FastAPI server (`server/app.py`) for users who want to run transcription on their own PC, compatible Linux environment, or supported cloud runtime.
+
+The documented API includes:
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/health` | GET | Server health and device information |
+| `/v1/capabilities` | GET | Server capabilities |
+| `/v1/models` | GET | Available transcription models |
+| `/v1/jobs` | POST | Submit an asynchronous transcription job |
+| `/v1/jobs/{job_id}` | GET | Read job status and result |
+| `/v1/jobs/{job_id}/events` | GET | Receive progress updates through SSE |
+| `/v1/jobs/{job_id}/cancel` | POST | Request job cancellation |
+| `/v1/audio/transcriptions` | POST | Synchronous transcription |
+| `/v1/translate` | POST | Optional server-side text translation |
+
+The server supports Faster-Whisper model choices including Tiny, Base, Small, Medium, and Large-v3. Actual GPU acceleration depends on the host's hardware and installed dependencies.
+
+See [docs/SERVER_SETUP_GUIDE.md](docs/SERVER_SETUP_GUIDE.md) for setup instructions.
+
+## Technology stack
+
+| Technology | Role |
+|---|---|
+| Flutter / Dart | Application UI and application logic |
+| C++17 | Native speech-processing engine |
+| whisper.cpp | On-device speech recognition |
+| Rust | Queue orchestration and SHA-256 verification |
+| Kotlin | Android platform integration (SAF, MediaStore, Foreground Service) |
+| ONNX Runtime | Offline neural translation |
+| FFmpeg | Media and audio processing |
+| SQLite | Local application data |
+| Python / FastAPI | Optional self-hosted inference API |
+| Faster-Whisper | Server-side transcription |
+
+## Download and install
+
+Download an available APK from the project's [GitHub Releases](https://github.com/margacis2/AI_Subtitle_mini/releases).
+
+Choose the APK that matches your device architecture:
+
+- `arm64-v8a` — most modern Android phones.
+- `armeabi-v7a` — compatible 32-bit ARM devices.
+- `x86_64` — compatible x86-64 devices and emulators.
+
+Install the APK using Android's package installer. Android may ask you to allow installation from the app or browser used to download it.
+
+> **Upgrading from v1.x (Important):** If you encounter **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`** or *"App not installed as package conflicts with an existing package"* when installing `2.0.x` over an older `1.x` build, export any `.srt` files you need, uninstall the previous version once, and then install `2.0.2`:
 >
 > **`adb uninstall com.aisubtitle.ai_subtitle_studio`**
 >
-> *(Or uninstall the existing **AI Subtitle Mini** app from your phone's Settings before opening the `v2.0.0` APK.)*
+> *(Or uninstall the existing **AI Subtitle Mini** app from your phone's Settings before installing the new APK.)*
 
-### Build from Source
+## Build from source
+
+### Requirements
+
+Install the following tools before building:
+
+- Flutter SDK compatible with the version specified by the project.
+- Android SDK and Android build tools.
+- Android NDK and CMake versions required by the Android Gradle configuration.
+- A compatible JDK.
+- Rust toolchain if building components that use Rust.
+
+Check the repository's Gradle files, `local.properties`, and native build configuration for the exact toolchain versions used by the current checkout.
+
+### Clone the repository
+
+```bash
+git clone https://github.com/margacis2/AI_Subtitle_mini.git
+cd AI_Subtitle_mini
+```
+
+### Install Flutter dependencies
+
 ```bash
 flutter pub get
+```
+
+### Run static analysis and tests
+
+```bash
 flutter analyze --no-fatal-infos
 flutter test
+```
+
+### Build a release APK
+
+```bash
 flutter build apk --release --split-per-abi
 ```
 
-For optional PC/LAN/Colab remote GPU inference setup, see [docs/SERVER_SETUP_GUIDE.md](docs/SERVER_SETUP_GUIDE.md).  
-For 2.0.2 implementation details, cloud provider research, and real-device test results, see:
-- [IMPLEMENTATION_REPORT.md](IMPLEMENTATION_REPORT.md)
-- [CLOUD_PROVIDER_COMPARISON.md](CLOUD_PROVIDER_COMPARISON.md)
-- [DEVICE_TEST_REPORT.md](DEVICE_TEST_REPORT.md)
+Flutter writes the generated APKs under:
+
+```text
+build/app/outputs/flutter-apk/
+```
+
+Build output and supported ABIs depend on the local Android toolchain and project configuration.
+
+## Run the optional server
+
+The server setup below is for a host machine, not a requirement for local Android transcription or translation.
+
+### 1. Create a Python environment
+
+From the repository root:
+
+```bash
+cd server
+python -m venv .venv
+```
+
+Activate it:
+
+**Windows PowerShell**
+
+```powershell
+.venv\Scripts\Activate.ps1
+```
+
+**Linux**
+
+```bash
+source .venv/bin/activate
+```
+
+### 2. Install dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+### 3. Configure optional authentication
+
+Set a bearer token before starting the server.
+
+**Windows PowerShell**
+
+```powershell
+$env:AISUB_API_TOKEN = "replace-with-a-long-random-secret"
+```
+
+**Linux**
+
+```bash
+export AISUB_API_TOKEN="replace-with-a-long-random-secret"
+```
+
+If no token is configured, the server's authentication dependency allows requests without a bearer token. Do not expose such an instance to an untrusted network.
+
+### 4. Start the server
+
+```bash
+python app.py
+```
+
+The default address is:
+
+```text
+http://127.0.0.1:8000
+```
+
+For a phone to connect to a server running on another device on the same Wi-Fi network, use the host device's LAN IP address and allow the server port through its firewall.
+
+Then configure the server in AI Subtitle Mini under **Cloud & Server Settings** and use **Test Connection**.
+
+For Termux limitations, Colab tunnelling, API details, and further configuration, read the [Server Setup Guide](docs/SERVER_SETUP_GUIDE.md).
+
+## Project documentation
+
+- [Implementation Report](IMPLEMENTATION_REPORT.md)
+- [Device Test Report](DEVICE_TEST_REPORT.md)
+- [Cloud Provider Comparison](CLOUD_PROVIDER_COMPARISON.md)
+- [User-hosted Server Setup Guide](docs/SERVER_SETUP_GUIDE.md)
+
+## Test status
+
+The repository's implementation and device reports document the following results for the `2.0.2` build:
+
+| Check | Reported result |
+|---|---|
+| Flutter automated tests | 67 / 67 passed |
+| Flutter static analysis | 0 errors and 0 warnings |
+| ARM64 release APK installation | Successful on a physical Android device |
+| Offline English-to-Tamil ONNX translation | 15 / 15 subtitle cues completed |
+| Theme switching | Verified on device (Light / Dark / AMOLED) |
+| Video playback UI | Verified in portrait and landscape |
+| Cloud/browser transcription screen | Verified |
+| Windows desktop release build | Not verified; Visual Studio toolchain was unavailable |
+
+These are results from the project's reports, not a guarantee that every device, model, language pair, or operating-system version has been tested.
+
+### Reported Android APK sizes
+
+| ABI | Reported size |
+|---|---:|
+| ARM64-v8a | 28.1 MB |
+| ARMv7 | 34.1 MB |
+| x86_64 | 23.6 MB |
+
+APK sizes can change with source code, dependencies, model packaging, and build configuration.
+
+## Privacy and security
+
+- Local AI processing is available for supported workflows and installed models.
+- Media is not automatically sent to the listed cloud/browser providers merely because their entries appear in the app.
+- A remote server receives the media submitted to it for processing.
+- External websites and cloud notebooks have their own data handling and retention policies.
+- Keep server authentication enabled when the server is reachable by other devices.
+- Do not publish API tokens, private media, or server credentials in issues or source control.
+
+## Contributing
+
+Bug reports, fixes, and feature contributions are welcome.
+
+1. Fork the repository.
+2. Create a branch for your change.
+3. Make the change and add or update tests where appropriate.
+4. Run `flutter analyze --no-fatal-infos` and `flutter test`.
+5. Open a pull request with a clear description and reproduction steps for any bug fix.
+
+## License
+
+Check the repository's [LICENSE](LICENSE) file for the applicable license and terms of use. If the repository does not contain a license file, the project should not be assumed to be open source under a particular license.
+
+---
+
+<div align="center">
+
+**AI Subtitle Mini**
+
+*Your subtitles. Your models. Your control.*
+
+[GitHub Repository](https://github.com/margacis2/AI_Subtitle_mini)
+
+</div>
