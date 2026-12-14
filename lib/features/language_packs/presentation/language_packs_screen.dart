@@ -1,4 +1,4 @@
-import 'package:dio/dio.dart';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -14,63 +14,38 @@ class LanguagePacksScreen extends ConsumerStatefulWidget {
 }
 
 class _LanguagePacksScreenState extends ConsumerState<LanguagePacksScreen> {
-  final Map<String, double> _downloadProgress = {};
-  final Map<String, String> _downloadStatus = {};
-  final Map<String, CancelToken> _cancelTokens = {};
+  final TranslationPackManager _manager = TranslationPackManager();
+  StreamSubscription<Map<String, PackDownloadTask>>? _sub;
+  Map<String, PackDownloadTask> _tasks = {};
 
-  void _cancelDownload(String packId) {
-    _cancelTokens[packId]?.cancel('Cancelled by user');
-    _cancelTokens.remove(packId);
-    setState(() {
-      _downloadProgress.remove(packId);
-      _downloadStatus.remove(packId);
+  @override
+  void initState() {
+    super.initState();
+    _tasks = _manager.currentTasks;
+    _sub = _manager.tasksStream.listen((map) {
+      if (mounted) setState(() => _tasks = map);
     });
+    _manager.scanInterruptedDownloads();
   }
 
-  Future<void> _startDownload(TranslationPackInfo pack) async {
-    final cancelToken = CancelToken();
-    _cancelTokens[pack.id] = cancelToken;
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
 
-    setState(() {
-      _downloadProgress[pack.id] = 0.05;
-      _downloadStatus[pack.id] = 'Preparing download...';
-    });
-
-    try {
-      await TranslationPackManager().downloadPack(
-        pack: pack,
-        cancelToken: cancelToken,
-        onProgress: (p, s) {
-          if (!mounted) return;
-          setState(() {
-            _downloadProgress[pack.id] = p;
-            _downloadStatus[pack.id] = s;
-          });
-        },
-      );
-
-      ref.invalidate(languagePacksProvider);
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${pack.displayName} pack installed successfully.')),
-        );
-      }
-    } catch (e) {
-      if (mounted && !cancelToken.isCancelled) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Installation failed: $e')),
-        );
-      }
-    } finally {
-      _cancelTokens.remove(pack.id);
-      if (mounted) {
-        setState(() {
-          _downloadProgress.remove(pack.id);
-          _downloadStatus.remove(pack.id);
-        });
-      }
-    }
+  void _startOrResume(TranslationPackInfo pack) {
+    _manager.startOrResumePack(
+      pack,
+      onCompleted: () {
+        ref.invalidate(languagePacksProvider);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('${pack.displayName} installed & verified.')),
+          );
+        }
+      },
+    );
   }
 
   Future<void> _deletePack(TranslationPackInfo pack) async {
@@ -78,7 +53,9 @@ class _LanguagePacksScreenState extends ConsumerState<LanguagePacksScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Uninstall Language Pack?'),
-        content: Text('This will delete ${pack.displayName} neural model from local storage (${pack.formattedSize}).'),
+        content: Text(
+          'This will delete ${pack.displayName} from local storage (${pack.formattedSize}).',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           FilledButton(
@@ -91,7 +68,7 @@ class _LanguagePacksScreenState extends ConsumerState<LanguagePacksScreen> {
     );
 
     if (confirm == true) {
-      await TranslationPackManager().uninstallPack(pack.id);
+      await _manager.uninstallPack(pack.id);
       ref.invalidate(languagePacksProvider);
     }
   }
@@ -112,12 +89,15 @@ class _LanguagePacksScreenState extends ConsumerState<LanguagePacksScreen> {
           return ListView.separated(
             padding: const EdgeInsets.all(16),
             itemCount: packs.length,
-            separatorBuilder: (context, index) => const SizedBox(height: 12),
+            separatorBuilder: (_, _) => const SizedBox(height: 12),
             itemBuilder: (context, index) {
               final pack = packs[index];
-              final isDownloading = _downloadProgress.containsKey(pack.id);
-              final progress = _downloadProgress[pack.id] ?? 0.0;
-              final statusText = _downloadStatus[pack.id] ?? '';
+              final task = _tasks[pack.id];
+              final isDownloading = task != null &&
+                  (task.state == PackDownloadState.downloading ||
+                      task.state == PackDownloadState.verifying);
+              final isPaused = task != null && task.state == PackDownloadState.paused;
+              final isFailed = task != null && task.state == PackDownloadState.failed;
 
               return Card(
                 child: Padding(
@@ -155,11 +135,11 @@ class _LanguagePacksScreenState extends ConsumerState<LanguagePacksScreen> {
                               tooltip: 'Uninstall Pack',
                               onPressed: () => _deletePack(pack),
                             )
-                          else if (!isDownloading)
+                          else if (!isDownloading && !isPaused && !isFailed)
                             FilledButton.tonalIcon(
                               icon: const Icon(Icons.download_rounded, size: 18),
                               label: const Text('Install'),
-                              onPressed: () => _startDownload(pack),
+                              onPressed: () => _startOrResume(pack),
                             ),
                         ],
                       ),
@@ -171,24 +151,82 @@ class _LanguagePacksScreenState extends ConsumerState<LanguagePacksScreen> {
                       const SizedBox(height: 6),
                       Text(
                         'Provider: ${pack.provider}',
-                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant.withAlpha(150)),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant.withAlpha(150),
+                        ),
                       ),
                       if (isDownloading) ...[
                         const SizedBox(height: 12),
-                        LinearProgressIndicator(value: progress),
-                        const SizedBox(height: 6),
+                        LinearProgressIndicator(value: task.progress > 0 ? task.progress : null),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Progress: ${(task.progress * 100).round()}% · '
+                          'Downloaded: ${task.formattedDownloaded} / ${task.formattedTotal}',
+                          style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          [
+                            if (task.formattedSpeed != null) 'Speed: ${task.formattedSpeed}',
+                            if (task.formattedAverageSpeed != null) task.formattedAverageSpeed!,
+                            if (task.formattedEta != null) task.formattedEta!,
+                            if (task.totalParts > 1) 'Parts: ${task.completedParts}/${task.totalParts}',
+                          ].join(' · '),
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 8),
                         Row(
                           children: [
-                            Expanded(
-                              child: Text(
-                                statusText,
-                                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.primary),
-                              ),
+                            OutlinedButton.icon(
+                              icon: const Icon(Icons.pause_rounded, size: 16),
+                              label: const Text('Pause'),
+                              onPressed: () => _manager.pausePack(pack.id),
                             ),
-                            TextButton.icon(
-                              onPressed: () => _cancelDownload(pack.id),
-                              icon: const Icon(Icons.cancel_outlined, size: 16, color: Colors.redAccent),
-                              label: const Text('Cancel', style: TextStyle(color: Colors.redAccent, fontSize: 12)),
+                            const SizedBox(width: 8),
+                            TextButton(
+                              onPressed: () => _manager.cancelPack(pack.id),
+                              child: const Text('Cancel', style: TextStyle(color: Colors.redAccent)),
+                            ),
+                          ],
+                        ),
+                      ] else if (isPaused) ...[
+                        const SizedBox(height: 12),
+                        LinearProgressIndicator(value: task.progress),
+                        const SizedBox(height: 6),
+                        Text(task.statusMessage, style: theme.textTheme.bodySmall),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            FilledButton.icon(
+                              icon: const Icon(Icons.play_arrow_rounded, size: 16),
+                              label: const Text('Resume'),
+                              onPressed: () => _startOrResume(pack),
+                            ),
+                            const SizedBox(width: 8),
+                            TextButton(
+                              onPressed: () => _manager.cancelPack(pack.id),
+                              child: const Text('Cancel', style: TextStyle(color: Colors.redAccent)),
+                            ),
+                          ],
+                        ),
+                      ] else if (isFailed) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          task.errorMessage ?? task.statusMessage,
+                          style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            FilledButton.icon(
+                              icon: const Icon(Icons.refresh_rounded, size: 16),
+                              label: const Text('Retry'),
+                              onPressed: () => _startOrResume(pack),
+                            ),
+                            const SizedBox(width: 8),
+                            TextButton(
+                              onPressed: () => _manager.cancelPack(pack.id),
+                              child: const Text('Discard'),
                             ),
                           ],
                         ),

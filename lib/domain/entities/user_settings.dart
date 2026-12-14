@@ -1,17 +1,19 @@
 import 'package:flutter/material.dart';
 import 'performance_profile.dart';
 
-enum AppThemeStyle {
-  studio('Material Studio'),
-  liquidGlass('Liquid Glass (Glossy)');
+enum AppBrightnessPreference {
+  system('System Default'),
+  light('Light'),
+  dark('Dark'),
+  amoled('AMOLED Pure Black');
 
   final String displayName;
-  const AppThemeStyle(this.displayName);
+  const AppBrightnessPreference(this.displayName);
 
-  static AppThemeStyle fromName(String? name) {
-    return AppThemeStyle.values.firstWhere(
+  static AppBrightnessPreference fromName(String? name) {
+    return AppBrightnessPreference.values.firstWhere(
       (e) => e.name == name,
-      orElse: () => AppThemeStyle.liquidGlass,
+      orElse: () => AppBrightnessPreference.dark,
     );
   }
 }
@@ -55,7 +57,7 @@ class UserSettings {
   final String? customModelDirectory;
   final String appLocaleCode;
   final bool hasSelectedAppLanguage;
-  final AppThemeStyle themeStyle;
+  final AppBrightnessPreference brightnessPreference;
 
   const UserSettings({
     this.themeMode = ThemeMode.dark,
@@ -76,7 +78,7 @@ class UserSettings {
     this.customModelDirectory,
     this.appLocaleCode = 'en',
     this.hasSelectedAppLanguage = false,
-    this.themeStyle = AppThemeStyle.liquidGlass,
+    this.brightnessPreference = AppBrightnessPreference.dark,
   });
 
   UserSettings copyWith({
@@ -100,7 +102,7 @@ class UserSettings {
     bool clearCustomModelDir = false,
     String? appLocaleCode,
     bool? hasSelectedAppLanguage,
-    AppThemeStyle? themeStyle,
+    AppBrightnessPreference? brightnessPreference,
   }) {
     return UserSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -121,7 +123,7 @@ class UserSettings {
       customModelDirectory: clearCustomModelDir ? null : (customModelDirectory ?? this.customModelDirectory),
       appLocaleCode: appLocaleCode ?? this.appLocaleCode,
       hasSelectedAppLanguage: hasSelectedAppLanguage ?? this.hasSelectedAppLanguage,
-      themeStyle: themeStyle ?? this.themeStyle,
+      brightnessPreference: brightnessPreference ?? this.brightnessPreference,
     );
   }
 
@@ -145,7 +147,7 @@ class UserSettings {
       'customModelDirectory': customModelDirectory,
       'appLocaleCode': appLocaleCode,
       'hasSelectedAppLanguage': hasSelectedAppLanguage ? 1 : 0,
-      'themeStyle': themeStyle.name,
+      'brightnessPreference': brightnessPreference.name,
     };
   }
 
@@ -161,6 +163,19 @@ class UserSettings {
         (e) => e.name == v,
         orElse: () => CensorMaskType.none,
       );
+    }
+
+    AppBrightnessPreference parseBrightness(Map<String, dynamic> m) {
+      if (m['brightnessPreference'] != null) {
+        return AppBrightnessPreference.fromName(m['brightnessPreference'] as String?);
+      }
+      if (m['useAmoledBlack'] == 1 || m['useAmoledBlack'] == true) {
+        return AppBrightnessPreference.amoled;
+      }
+      final tm = parseTheme(m['themeMode']);
+      if (tm == ThemeMode.light) return AppBrightnessPreference.light;
+      if (tm == ThemeMode.system) return AppBrightnessPreference.system;
+      return AppBrightnessPreference.dark;
     }
 
     return UserSettings(
@@ -182,7 +197,7 @@ class UserSettings {
       customModelDirectory: map['customModelDirectory'] as String?,
       appLocaleCode: (map['appLocaleCode'] as String?) ?? 'en',
       hasSelectedAppLanguage: map['hasSelectedAppLanguage'] == 1 || map['hasSelectedAppLanguage'] == true,
-      themeStyle: AppThemeStyle.fromName(map['themeStyle'] as String?),
+      brightnessPreference: parseBrightness(map),
     );
   }
 }

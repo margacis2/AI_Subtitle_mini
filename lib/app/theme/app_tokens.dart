@@ -140,3 +140,27 @@ class StudioEmptyState extends StatelessWidget {
     );
   }
 }
+
+/// Constrains wide desktop windows to a comfortable readable studio column
+/// while keeping mobile layouts full-width.
+class DesktopResponsiveBody extends StatelessWidget {
+  final Widget child;
+  final double maxWidth;
+
+  const DesktopResponsiveBody({
+    super.key,
+    required this.child,
+    this.maxWidth = 960,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxWidth),
+        child: child,
+      ),
+    );
+  }
+}

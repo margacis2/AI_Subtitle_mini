@@ -21,9 +21,13 @@ import '../native/whisper/whisper_model_manager.dart';
 // --- USER SETTINGS NOTIFIER ---
 class UserSettingsNotifier extends Notifier<UserSettings> {
   static const String _key = 'user_settings';
+  static UserSettings? preloadedInitial;
 
   @override
   UserSettings build() {
+    if (preloadedInitial != null) {
+      return preloadedInitial!;
+    }
     _loadSettings();
     return const UserSettings();
   }
@@ -55,7 +59,17 @@ class UserSettingsNotifier extends Notifier<UserSettings> {
   void setExecutionMode(ExecutionMode mode) => updateSettings(state.copyWith(defaultExecutionMode: mode));
   void setOutputMode(SubtitleOutputMode mode) => updateSettings(state.copyWith(defaultOutputMode: mode));
   void setAppLocale(String code) => updateSettings(state.copyWith(appLocaleCode: code, hasSelectedAppLanguage: true));
-  void setThemeStyle(AppThemeStyle style) => updateSettings(state.copyWith(themeStyle: style));
+  void setBrightnessPreference(AppBrightnessPreference pref) {
+    final mode = switch (pref) {
+      AppBrightnessPreference.light => ThemeMode.light,
+      AppBrightnessPreference.system => ThemeMode.system,
+      AppBrightnessPreference.dark || AppBrightnessPreference.amoled => ThemeMode.dark,
+    };
+    updateSettings(state.copyWith(
+      brightnessPreference: pref,
+      themeMode: mode,
+    ));
+  }
 }
 
 final settingsProvider = NotifierProvider<UserSettingsNotifier, UserSettings>(
@@ -191,6 +205,36 @@ class JobsNotifier extends AsyncNotifier<List<ProcessingJob>> {
 
   Future<void> clearCompleted() async {
     await _db.clearCompletedJobs();
+    await loadJobs();
+  }
+
+  Future<void> deleteSelectedJobs(Set<String> ids) async {
+    for (final id in ids) {
+      await _db.deleteJob(id);
+    }
+    await loadJobs();
+  }
+
+  Future<void> removeFailedJobs() async {
+    final current = state.value ?? await _db.getAllJobs();
+    for (final j in current.where((j) => j.stage == JobStage.failed || j.stage == JobStage.cancelled)) {
+      await _db.deleteJob(j.id);
+    }
+    await loadJobs();
+  }
+
+  Future<void> retrySelectedJobs(Set<String> ids) async {
+    final settings = ref.read(settingsProvider);
+    for (final id in ids) {
+      await JobScheduler().retryJob(id, settings: settings);
+    }
+    await loadJobs();
+  }
+
+  Future<void> cancelSelectedJobs(Set<String> ids) async {
+    for (final id in ids) {
+      await JobScheduler().cancelJob(id);
+    }
     await loadJobs();
   }
 }
