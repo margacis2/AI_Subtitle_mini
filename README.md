@@ -292,6 +292,7 @@ For Termux limitations, Colab tunnelling, API details, and further configuration
 
 ## Project documentation
 
+- [Privacy Policy](PRIVACY_POLICY.md)
 - [Implementation Report](IMPLEMENTATION_REPORT.md)
 - [Device Test Report](DEVICE_TEST_REPORT.md)
 - [Cloud Provider Comparison](CLOUD_PROVIDER_COMPARISON.md)
@@ -326,6 +327,8 @@ These are results from the project's reports, not a guarantee that every device,
 APK sizes can change with source code, dependencies, model packaging, and build configuration.
 
 ## Privacy and security
+
+Read the full [Privacy Policy](PRIVACY_POLICY.md) for complete details. Key principles:
 
 - Local AI processing is available for supported workflows and installed models.
 - Media is not automatically sent to the listed cloud/browser providers merely because their entries appear in the app.
