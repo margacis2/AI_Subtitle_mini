@@ -82,6 +82,9 @@ typedef _VerifySha256Dart = int Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>);
 typedef _RetryBackoffNative = ffi.Int64 Function(ffi.Int32);
 typedef _RetryBackoffDart = int Function(int);
 
+typedef _CanAllocNative = ffi.Int32 Function(ffi.Int32, ffi.Int32);
+typedef _CanAllocDart = int Function(int, int);
+
 typedef _FreeStrNative = ffi.Void Function(ffi.Pointer<Utf8>);
 typedef _FreeStrDart = void Function(ffi.Pointer<Utf8>);
 
@@ -326,6 +329,31 @@ class RustSchedulerFfi {
     }
     final shift = retryCount.clamp(0, 6);
     return (1000 * (1 << shift)).clamp(1000, 30000);
+  }
+
+  int recordRetry(String id) {
+    final lib = _ensureLoaded();
+    if (lib == null) return 1;
+    final fn = lib.lookupFunction<_IdStrNative, _IdStrDart>('rust_sched_record_retry');
+    final idPtr = id.toNativeUtf8();
+    try {
+      return fn(idPtr);
+    } finally {
+      calloc.free(idPtr);
+    }
+  }
+
+  bool canAllocateModel({
+    required int modelSizeMb,
+    required int availableRamMb,
+  }) {
+    final lib = _ensureLoaded();
+    if (lib != null) {
+      final fn = lib.lookupFunction<_CanAllocNative, _CanAllocDart>('rust_sched_can_allocate_model');
+      return fn(modelSizeMb, availableRamMb) == 1;
+    }
+    if (availableRamMb <= 0 || modelSizeMb <= 0) return true;
+    return ((modelSizeMb * 135) ~/ 100 + 128) <= availableRamMb;
   }
 
   Future<bool> verifyFileSha256(String filePath, String expectedHex) async {

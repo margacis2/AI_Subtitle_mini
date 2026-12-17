@@ -1,19 +1,28 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:battery_plus/battery_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:ai_subtitle_studio/app/app.dart';
+import 'package:ai_subtitle_studio/app/shell/main_shell.dart';
 import 'package:ai_subtitle_studio/app/theme/app_theme.dart';
 import 'package:ai_subtitle_studio/app/theme/liquid_glass_chrome.dart';
+import 'package:ai_subtitle_studio/core/platform/device_info_service.dart';
 import 'package:ai_subtitle_studio/core/services/app_update_service.dart';
 import 'package:ai_subtitle_studio/core/utils/app_haptics.dart';
 import 'package:ai_subtitle_studio/data/remote/ai_server_client.dart';
+import 'package:ai_subtitle_studio/domain/entities/processing_job.dart';
+import 'package:ai_subtitle_studio/domain/entities/project.dart';
+import 'package:ai_subtitle_studio/features/batch_queue/presentation/batch_queue_screen.dart';
+import 'package:ai_subtitle_studio/features/settings/presentation/settings_screen.dart';
 import 'package:ai_subtitle_studio/features/shared/widgets/update_dialog.dart';
 import 'package:ai_subtitle_studio/domain/entities/performance_profile.dart';
 import 'package:ai_subtitle_studio/domain/entities/server_config.dart';
@@ -841,5 +850,157 @@ void main() {
 
       expect(await AppUpdateService.isDontShowAgain(), isTrue);
     });
+
+    testWidgets(
+      'Liquid Glass bottom nav does not overlap Start Transcription, Add Media FAB, or tab bodies',
+      (tester) async {
+        const glassSettings = UserSettings(
+          useLiquidGlass: true,
+          enableHaptics: false,
+          brightnessPreference: AppBrightnessPreference.dark,
+          themeMode: ThemeMode.dark,
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_update_dont_show_again': true,
+          'user_settings': jsonEncode(glassSettings.toMap()),
+        });
+
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              settingsProvider.overrideWith(_TestLiquidGlassSettingsNotifier.new),
+              jobsProvider.overrideWith(_TestJobsNotifier.new),
+              projectsProvider.overrideWith(_TestProjectsNotifier.new),
+              whisperModelsProvider.overrideWith((ref) async => const []),
+              languagePacksProvider.overrideWith((ref) async => const []),
+              activeServerConfigProvider.overrideWith((ref) async => null),
+              diagnosticsProvider.overrideWith(
+                (ref) async => const DeviceDiagnostics(
+                  deviceModel: 'Test Phone',
+                  manufacturer: 'Test',
+                  osVersion: '14',
+                  sdkInt: 34,
+                  cpuArchitecture: 'arm64-v8a',
+                  supportedAbis: ['arm64-v8a'],
+                  cpuCoreCount: 8,
+                  batteryLevel: 85,
+                  batteryState: BatteryState.discharging,
+                  thermalStatusCode: 0,
+                  thermalStatusLabel: 'Nominal',
+                  totalRamBytes: 8 * 1024 * 1024 * 1024,
+                  availableRamBytes: 4 * 1024 * 1024 * 1024,
+                  lowMemory: false,
+                  internalFreeBytes: 20 * 1024 * 1024 * 1024,
+                  internalTotalBytes: 64 * 1024 * 1024 * 1024,
+                  whisperModelsBytes: 0,
+                  translationPacksBytes: 0,
+                  cacheBytes: 0,
+                  appDataBytes: 0,
+                  hasNeonAcceleration: true,
+                  hasFp16Acceleration: true,
+                  nnapiAvailable: false,
+                  vulkanHardwareLevel: 0,
+                  cppEngineLoaded: false,
+                  rustOrchestratorLoaded: false,
+                  nativeBackendSummary: 'CPU Test',
+                ),
+              ),
+            ],
+            child: LiquidGlassWidgets.wrap(
+              brightnessResolver: Theme.maybeBrightnessOf,
+              theme: const GlassThemeData.ios27(),
+              child: MaterialApp(
+                theme: AppTheme.themeFor(
+                  isDark: true,
+                  isAmoled: false,
+                  useLiquidGlass: true,
+                ),
+                home: LiquidGlassBackdropHost(
+                  enabled: true,
+                  isAmoled: false,
+                  child: MainShell(
+                    initialIndex: 2,
+                    homeBuilder: (_) => const SizedBox.shrink(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final navBarFinder = find.byType(GlassTabBar);
+        final startBtnFinder = find.text('Start Transcription');
+        expect(navBarFinder, findsOneWidget);
+        expect(startBtnFinder, findsOneWidget);
+
+        final navBarRect = tester.getRect(navBarFinder);
+        final startBtnRect = tester.getRect(startBtnFinder);
+        expect(
+          startBtnRect.bottom <= navBarRect.top,
+          isTrue,
+          reason:
+              'Start Transcription ($startBtnRect) must sit above GlassTabBar ($navBarRect)',
+        );
+
+        // Verify tapping Start Transcription actually hits the button (not GlassTabBar).
+        await tester.tap(startBtnFinder);
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Please select one or more video, audio, or subtitle files'),
+          findsOneWidget,
+        );
+
+        // Switch to Processing tab and verify Add Media FAB & screen clear GlassTabBar.
+        await tester.tap(find.text('Processing').first);
+        await tester.pumpAndSettle();
+
+        final queueRect = tester.getRect(find.byType(BatchQueueScreen));
+        expect(queueRect.bottom <= navBarRect.top, isTrue);
+
+        final fabFinder = find.byType(FloatingActionButton);
+        expect(fabFinder, findsOneWidget);
+        final fabRect = tester.getRect(fabFinder);
+        expect(
+          fabRect.bottom <= navBarRect.top,
+          isTrue,
+          reason: 'Add Media FAB ($fabRect) must sit above GlassTabBar ($navBarRect)',
+        );
+
+        // Switch to Settings tab and verify bottom bounds do not extend under GlassTabBar.
+        await tester.tap(find.text('Settings').first);
+        await tester.pumpAndSettle();
+
+        final settingsRect = tester.getRect(find.byType(SettingsScreen));
+        expect(settingsRect.bottom <= navBarRect.top, isTrue);
+      },
+    );
   });
+}
+
+class _TestLiquidGlassSettingsNotifier extends UserSettingsNotifier {
+  @override
+  UserSettings build() => const UserSettings(
+        useLiquidGlass: true,
+        enableHaptics: false,
+        brightnessPreference: AppBrightnessPreference.dark,
+        themeMode: ThemeMode.dark,
+      );
+}
+
+class _TestJobsNotifier extends JobsNotifier {
+  @override
+  FutureOr<List<ProcessingJob>> build() async => const [];
+}
+
+class _TestProjectsNotifier extends ProjectsNotifier {
+  @override
+  FutureOr<List<Project>> build() async => const [];
 }

@@ -258,7 +258,8 @@ bool AudioProcessor::loadPcmWindow(
     int32_t endMs,
     bool normalize,
     std::vector<float>& outPcm16k,
-    std::string& outError) {
+    std::string& outError,
+    bool gentleNoiseReduction) {
   outPcm16k.clear();
 
   drwav wav;
@@ -327,8 +328,28 @@ bool AudioProcessor::loadPcmWindow(
   mean /= static_cast<double>(outPcm16k.size());
 
   float peak = 0.0f;
+  // Remove DC offset first
   for (float& s : outPcm16k) {
     s -= static_cast<float>(mean);
+  }
+
+  // Optional gentle speech preprocessing: 1st-order ~85 Hz high-pass filter + soft noise-floor expander
+  if (gentleNoiseReduction && outPcm16k.size() > 1) {
+    constexpr float kHpAlpha = 0.967f;
+    float prevIn = outPcm16k[0];
+    float prevOut = 0.0f;
+    for (size_t i = 0; i < outPcm16k.size(); ++i) {
+      const float x = outPcm16k[i];
+      const float hp = kHpAlpha * (prevOut + x - prevIn);
+      prevIn = x;
+      prevOut = hp;
+      const float mag = std::fabs(hp);
+      // Softly attenuate sub-floor hiss without harsh speech clipping
+      outPcm16k[i] = (mag < 0.008f) ? (hp * 0.35f) : hp;
+    }
+  }
+
+  for (float s : outPcm16k) {
     const float a = std::fabs(s);
     if (a > peak) peak = a;
   }

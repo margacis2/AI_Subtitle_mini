@@ -28,8 +28,9 @@ public:
 
   /**
    * Reads ONLY the [startMs, endMs] window from wavPath, converts to mono float32,
-   * resamples to 16kHz if needed, removes DC offset, and optionally applies gentle
-   * RMS/peak normalization.
+   * resamples to 16kHz if needed, removes DC offset, optionally applies gentle
+   * noise reduction (85Hz high-pass + soft noise floor gate), and optionally
+   * applies gentle RMS/peak normalization.
    */
   static bool loadPcmWindow(
       const std::string& wavPath,
@@ -37,7 +38,8 @@ public:
       int32_t endMs,
       bool normalize,
       std::vector<float>& outPcm16k,
-      std::string& outError);
+      std::string& outError,
+      bool gentleNoiseReduction = false);
 };
 
 } // namespace aisub

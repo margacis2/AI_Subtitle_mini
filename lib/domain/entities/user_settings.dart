@@ -60,6 +60,13 @@ class UserSettings {
   final AppBrightnessPreference brightnessPreference;
   final bool useLiquidGlass;
   final bool enableHaptics;
+  final bool noiseReduction;
+  final bool wordTimestamps;
+  final bool suppressHallucinations;
+  final double vadSilenceThreshold;
+  final bool autoPreventTimelineOverlap;
+  final bool contextAwareTranslation;
+  final bool useTranslationMemory;
 
   const UserSettings({
     this.themeMode = ThemeMode.dark,
@@ -83,6 +90,13 @@ class UserSettings {
     this.brightnessPreference = AppBrightnessPreference.dark,
     this.useLiquidGlass = false,
     this.enableHaptics = true,
+    this.noiseReduction = false,
+    this.wordTimestamps = false,
+    this.suppressHallucinations = true,
+    this.vadSilenceThreshold = 0.0022,
+    this.autoPreventTimelineOverlap = true,
+    this.contextAwareTranslation = true,
+    this.useTranslationMemory = true,
   });
 
   UserSettings copyWith({
@@ -109,6 +123,13 @@ class UserSettings {
     AppBrightnessPreference? brightnessPreference,
     bool? useLiquidGlass,
     bool? enableHaptics,
+    bool? noiseReduction,
+    bool? wordTimestamps,
+    bool? suppressHallucinations,
+    double? vadSilenceThreshold,
+    bool? autoPreventTimelineOverlap,
+    bool? contextAwareTranslation,
+    bool? useTranslationMemory,
   }) {
     return UserSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -132,6 +153,13 @@ class UserSettings {
       brightnessPreference: brightnessPreference ?? this.brightnessPreference,
       useLiquidGlass: useLiquidGlass ?? this.useLiquidGlass,
       enableHaptics: enableHaptics ?? this.enableHaptics,
+      noiseReduction: noiseReduction ?? this.noiseReduction,
+      wordTimestamps: wordTimestamps ?? this.wordTimestamps,
+      suppressHallucinations: suppressHallucinations ?? this.suppressHallucinations,
+      vadSilenceThreshold: vadSilenceThreshold ?? this.vadSilenceThreshold,
+      autoPreventTimelineOverlap: autoPreventTimelineOverlap ?? this.autoPreventTimelineOverlap,
+      contextAwareTranslation: contextAwareTranslation ?? this.contextAwareTranslation,
+      useTranslationMemory: useTranslationMemory ?? this.useTranslationMemory,
     );
   }
 
@@ -158,6 +186,13 @@ class UserSettings {
       'brightnessPreference': brightnessPreference.name,
       'useLiquidGlass': useLiquidGlass ? 1 : 0,
       'enableHaptics': enableHaptics ? 1 : 0,
+      'noiseReduction': noiseReduction ? 1 : 0,
+      'wordTimestamps': wordTimestamps ? 1 : 0,
+      'suppressHallucinations': suppressHallucinations ? 1 : 0,
+      'vadSilenceThreshold': vadSilenceThreshold,
+      'autoPreventTimelineOverlap': autoPreventTimelineOverlap ? 1 : 0,
+      'contextAwareTranslation': contextAwareTranslation ? 1 : 0,
+      'useTranslationMemory': useTranslationMemory ? 1 : 0,
     };
   }
 
@@ -210,6 +245,13 @@ class UserSettings {
       brightnessPreference: parseBrightness(map),
       useLiquidGlass: map['useLiquidGlass'] == 1 || map['useLiquidGlass'] == true,
       enableHaptics: map['enableHaptics'] == null ? true : (map['enableHaptics'] == 1 || map['enableHaptics'] == true),
+      noiseReduction: map['noiseReduction'] == 1 || map['noiseReduction'] == true,
+      wordTimestamps: map['wordTimestamps'] == 1 || map['wordTimestamps'] == true,
+      suppressHallucinations: map['suppressHallucinations'] == null ? true : (map['suppressHallucinations'] == 1 || map['suppressHallucinations'] == true),
+      vadSilenceThreshold: (map['vadSilenceThreshold'] as num?)?.toDouble() ?? 0.0022,
+      autoPreventTimelineOverlap: map['autoPreventTimelineOverlap'] == null ? true : (map['autoPreventTimelineOverlap'] == 1 || map['autoPreventTimelineOverlap'] == true),
+      contextAwareTranslation: map['contextAwareTranslation'] == null ? true : (map['contextAwareTranslation'] == 1 || map['contextAwareTranslation'] == true),
+      useTranslationMemory: map['useTranslationMemory'] == null ? true : (map['useTranslationMemory'] == 1 || map['useTranslationMemory'] == true),
     );
   }
 }

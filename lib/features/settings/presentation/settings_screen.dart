@@ -10,6 +10,7 @@ import '../../../domain/entities/performance_profile.dart';
 import '../../../domain/entities/user_settings.dart';
 import '../../../native/storage/android_storage_service.dart';
 import '../../providers.dart';
+import '../../shared/widgets/glossary_tm_sheet.dart';
 import '../../shared/widgets/update_dialog.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -68,6 +69,27 @@ class SettingsScreen extends ConsumerWidget {
                     subtitle: const Text('Apply gentle gain normalization on quiet speech windows'),
                     value: settings.normalizeAudio,
                     onChanged: (val) => notifier.updateSettings(settings.copyWith(normalizeAudio: val)),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Gentle Noise Reduction'),
+                    subtitle: const Text('Apply 80–85 Hz high-pass filter & soft floor attenuation during preprocessing'),
+                    value: settings.noiseReduction,
+                    onChanged: (val) => notifier.updateSettings(settings.copyWith(noiseReduction: val)),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Word-Level Timestamps & Confidence'),
+                    subtitle: const Text('Capture per-token timing & confidence scores in whisper.cpp output'),
+                    value: settings.wordTimestamps,
+                    onChanged: (val) => notifier.updateSettings(settings.copyWith(wordTimestamps: val)),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Repetition & Hallucination Filter'),
+                    subtitle: const Text('Suppress repetitive silent-loop phrases & apply entropy thresholds'),
+                    value: settings.suppressHallucinations,
+                    onChanged: (val) => notifier.updateSettings(settings.copyWith(suppressHallucinations: val)),
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
@@ -171,6 +193,46 @@ class SettingsScreen extends ConsumerWidget {
                       onChanged: (val) => notifier.updateSettings(settings.copyWith(censorPlaceholder: val)),
                     ),
                   ],
+                  const Divider(height: 20),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Context-Aware Translation'),
+                    subtitle: const Text('Carry unfinished previous line context across consecutive cues when helpful'),
+                    value: settings.contextAwareTranslation,
+                    onChanged: (val) => notifier.updateSettings(
+                      settings.copyWith(contextAwareTranslation: val),
+                    ),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Translation Memory Cache'),
+                    subtitle: const Text('Reuse verified SQLite cached translations for repeated cues'),
+                    value: settings.useTranslationMemory,
+                    onChanged: (val) => notifier.updateSettings(
+                      settings.copyWith(useTranslationMemory: val),
+                    ),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Auto-Prevent Timeline Overlap'),
+                    subtitle: const Text('Clamp dragged cue handles in the editor timeline against neighbor cues'),
+                    value: settings.autoPreventTimelineOverlap,
+                    onChanged: (val) => notifier.updateSettings(
+                      settings.copyWith(autoPreventTimelineOverlap: val),
+                    ),
+                  ),
+                  const Divider(height: 12),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.menu_book_rounded),
+                    title: const Text('Terminology Glossary & Translation Cache'),
+                    subtitle: const Text('Define custom domain terms & manage cached translations'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () {
+                      AppHaptics.light();
+                      showGlossaryAndTmSheet(context);
+                    },
+                  ),
                 ],
               ),
             ),

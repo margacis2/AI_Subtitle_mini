@@ -1,6 +1,6 @@
 [package]
 name = "ai_sub_rust"
-version = "2.0.0"
+version = "2.0.4"
 edition = "2021"
 description = "Memory-safe background job scheduler, thermal governor, and download verifier for AI Subtitle Mini 2.0"
 

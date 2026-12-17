@@ -150,10 +150,14 @@ class WhisperModelManager {
     final modelsDir = await getModelsDirectory(customDirectory: customDirectory);
     final modelInfo = WhisperModelInfo.catalog.firstWhere((m) => m.id == modelId);
     final targetFile = File(p.join(modelsDir.path, modelInfo.fileName));
+    final stagingPath = p.join(modelsDir.path, '${modelInfo.fileName}.staged');
     final tempFile = File(p.join(modelsDir.path, '${modelInfo.fileName}.download'));
+    final stagedFile = File(stagingPath);
 
     if (await targetFile.exists()) await targetFile.delete();
     if (await tempFile.exists()) await tempFile.delete();
+    if (await stagedFile.exists()) await stagedFile.delete();
+    await SegmentedDownloader.deletePartialFiles(stagingPath);
 
     final installed = await _db.getInstalledModels();
     for (final row in installed) {

@@ -11,7 +11,6 @@ pub enum ControlState {
 #[derive(Debug, Clone)]
 pub struct JobEntry {
     pub id: String,
-    #[allow(dead_code)]
     pub project_id: String,
     pub priority: i32,
     pub total_chunks: i32,
@@ -23,7 +22,6 @@ pub struct JobEntry {
     pub ema_chunk_ms: f64,
     pub total_elapsed_ms: i64,
     pub total_audio_ms: i64,
-    #[allow(dead_code)]
     pub retry_count: i32,
 }
 
@@ -199,6 +197,36 @@ impl SchedulerState {
             .filter(|j| !j.active && j.control == ControlState::Running)
             .count()
     }
+
+    pub fn paused_count(&self) -> usize {
+        self.jobs
+            .values()
+            .filter(|j| j.control == ControlState::Paused)
+            .count()
+    }
+
+    pub fn record_retry(&mut self, id: &str) -> i32 {
+        if let Some(job) = self.jobs.get_mut(id) {
+            job.retry_count += 1;
+            job.active = false;
+            job.control = ControlState::Running;
+            job.retry_count
+        } else {
+            -1
+        }
+    }
+
+    pub fn project_id(&self, id: &str) -> Option<&str> {
+        self.jobs.get(id).map(|j| j.project_id.as_str())
+    }
+}
+
+pub fn can_allocate_model(model_size_mb: i32, available_ram_mb: i32) -> bool {
+    if available_ram_mb <= 0 || model_size_mb <= 0 {
+        return true;
+    }
+    let estimated_need_mb = (model_size_mb as i64 * 135) / 100 + 128;
+    estimated_need_mb <= available_ram_mb as i64
 }
 
 pub fn recommend_policy(

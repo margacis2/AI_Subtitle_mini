@@ -46,6 +46,12 @@ class DiagnosticsScreen extends ConsumerWidget {
                       _row('CPU / ABI', diag.cpuArchitecture),
                       _row('CPU Cores', '${diag.cpuCoreCount} logical cores'),
                       _row(
+                        'CPU Utilization',
+                        diag.cpuUsagePercent != null
+                            ? '${diag.cpuUsagePercent!.toStringAsFixed(1)}%'
+                            : 'Unavailable (OS restricted)',
+                      ),
+                      _row(
                         'ARM NEON SIMD',
                         diag.hasNeonAcceleration ? 'Verified Active' : 'Not Available',
                         highlight: diag.hasNeonAcceleration,
@@ -76,6 +82,12 @@ class DiagnosticsScreen extends ConsumerWidget {
                   child: Column(
                     children: [
                       _row('Device RAM', diag.formattedRam, isWarning: diag.lowMemory),
+                      _row(
+                        'App Memory (PSS)',
+                        diag.appMemoryMb != null
+                            ? '${diag.appMemoryMb!.toStringAsFixed(1)} MB'
+                            : 'Unavailable on this host',
+                      ),
                       _row('Battery Level', diag.batteryLevel >= 0 ? '${diag.batteryLevel}%' : 'Unavailable'),
                       _row('Charging State', diag.batteryState.name.toUpperCase()),
                       if (diag.batteryTempC != null)
@@ -144,7 +156,7 @@ class DiagnosticsScreen extends ConsumerWidget {
                       _row('Inference Backend', diag.nativeBackendSummary),
                       _row('Translation Runtime', 'ONNX Runtime Mobile (Zero-Copy Argmax)'),
                       _row('Media Pipeline', 'FFmpegKit + Native Streaming WAV/VAD'),
-                      _row('Database Engine', 'SQLite 3 (WAL mode, Schema v4)'),
+                      _row('Database Engine', 'SQLite 3 (WAL mode, Schema v6)'),
                     ],
                   ),
                 ),

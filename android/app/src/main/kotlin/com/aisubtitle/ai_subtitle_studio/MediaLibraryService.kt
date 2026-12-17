@@ -282,7 +282,14 @@ object MediaLibraryService {
         }
 
         val meta = inspectDocumentUri(context, uriStr)
-        val rawName = preferredName?.takeIf { it.isNotBlank() } ?: (meta["name"] as String)
+        val metaName = (meta["name"] as? String).orEmpty()
+        val metaExt = metaName.substringAfterLast('.', "").takeIf {
+            it.isNotEmpty() && metaName.contains('.') && it.length <= 6
+        }
+        var rawName = preferredName?.takeIf { it.isNotBlank() } ?: metaName.ifBlank { "media_input" }
+        if (!rawName.contains('.') && metaExt != null) {
+            rawName = "$rawName.$metaExt"
+        }
         val safeName = rawName.replace(Regex("[^a-zA-Z0-9._\\-]"), "_")
         val importDir = File(context.cacheDir, "imported_media")
         if (!importDir.exists()) importDir.mkdirs()
@@ -307,6 +314,9 @@ object MediaLibraryService {
                 outs.flush()
             }
         }
+        if (!targetFile.exists() || targetFile.length() <= 0) {
+            throw IllegalStateException("Copied media file is empty for URI: $uriStr")
+        }
         return targetFile.absolutePath
     }
 
@@ -326,9 +336,18 @@ object MediaLibraryService {
             if (uri.scheme == "file" && uri.path != null) {
                 return File(uri.path!!).canRead()
             }
+            // Prefer testing an actual stream/AFD first: MediaStore URIs frequently
+            // return false on DocumentFile.canRead() even when fully readable.
+            try {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { return true }
+            } catch (_: Exception) {
+            }
+            try {
+                context.contentResolver.openInputStream(uri)?.use { return true }
+            } catch (_: Exception) {
+            }
             val doc = DocumentFile.fromSingleUri(context, uri)
-            if (doc != null && doc.exists()) return doc.canRead()
-            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+            doc != null && doc.exists() && doc.canRead()
         } catch (_: Exception) {
             false
         }

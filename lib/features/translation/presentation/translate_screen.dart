@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../../../app/theme/liquid_glass_chrome.dart';
 import '../../../core/utilities/timestamp_utils.dart';
+import '../../../data/database/app_database.dart';
 import '../../../data/serializers/ass_serializer.dart';
 import '../../../data/serializers/srt_serializer.dart';
 import '../../../data/serializers/txt_serializer.dart';
@@ -15,8 +16,10 @@ import '../../../domain/entities/subtitle_cue.dart';
 import '../../../domain/entities/translation_pack_info.dart';
 import '../../../domain/services/background_translation_service.dart';
 import '../../../domain/services/subtitle_export_service.dart';
+import '../../../domain/services/translation_cache_glossary.dart';
 import '../../../native/translation/onnx_translation_engine.dart';
 import '../../providers.dart';
+import '../../shared/widgets/glossary_tm_sheet.dart';
 
 class TranslateScreen extends ConsumerStatefulWidget {
   const TranslateScreen({super.key});
@@ -167,16 +170,54 @@ class _TranslateScreenState extends ConsumerState<TranslateScreen> with SingleTi
       return;
     }
 
+    final settings = ref.read(settingsProvider);
+    final db = AppDatabase();
+    final rules = await TranslationCacheGlossary.loadRulesForPair(
+      db,
+      sourceLang: _sourceLang,
+      targetLang: _targetLang,
+    );
+    final glossarySig = TranslationCacheGlossary.buildGlossarySignature(rules);
+    final cachedIndexes = <int>{};
+    final seedCues = <SubtitleCue>[];
+
+    if (settings.useTranslationMemory && !retryFailedOnly) {
+      for (final c in _sourceCues) {
+        final rawSrc = (c.originalText ?? c.text).trim();
+        if (rawSrc.isNotEmpty) {
+          final key = TranslationCacheGlossary.buildCacheKey(
+            sourceText: rawSrc,
+            sourceLang: _sourceLang,
+            targetLang: _targetLang,
+            modelId: installedPack.id,
+            glossarySignature: glossarySig,
+          );
+          final cached = await db.getTranslationMemory(cacheKey: key);
+          if (cached != null && cached.isNotEmpty) {
+            cachedIndexes.add(c.cueIndex);
+            seedCues.add(c.copyWith(text: cached, originalText: rawSrc));
+            continue;
+          }
+        }
+        seedCues.add(c);
+      }
+    } else {
+      seedCues.addAll(_sourceCues);
+    }
+
+    if (!mounted) return;
     setState(() {
       _isTranslatingSubtitles = true;
       _translationProgress = 0.0;
       if (!retryFailedOnly) {
-        _successfulCuesCount = 0;
+        _successfulCuesCount = cachedIndexes.length;
         _failedCuesCount = 0;
         _failedCueIndexes.clear();
         _translatedCues.clear();
       }
-      _translationStatus = 'Initializing background ONNX neural model...';
+      _translationStatus = cachedIndexes.isNotEmpty
+          ? 'Reusing ${cachedIndexes.length} cached cues; starting ONNX engine...'
+          : 'Initializing background ONNX neural model...';
     });
 
     final Map<int, SubtitleCue> currentTranslated = {
@@ -184,15 +225,18 @@ class _TranslateScreenState extends ConsumerState<TranslateScreen> with SingleTi
     };
 
     final handle = BackgroundTranslationService.translateCues(
-      cues: _sourceCues,
+      cues: seedCues,
       sourceLang: _sourceLang,
       targetLang: _targetLang,
       packLocalPath: installedPack.localPath!,
       retryCueIndexes: retryFailedOnly ? _failedCueIndexes.toList() : null,
+      glossaryRules: rules,
+      contextAware: settings.contextAwareTranslation,
+      cachedCueIndexes: cachedIndexes,
     );
     _translationHandle = handle;
 
-    handle.stream.listen((event) {
+    handle.stream.listen((event) async {
       if (!mounted) return;
       if (event is TranslationProgressEvent) {
         setState(() {
@@ -209,14 +253,44 @@ class _TranslateScreenState extends ConsumerState<TranslateScreen> with SingleTi
           }
         });
       } else if (event is TranslationFinishedEvent) {
+        if (settings.useTranslationMemory) {
+          for (final c in event.cues) {
+            if (cachedIndexes.contains(c.cueIndex)) continue;
+            if (event.failedCueErrors.containsKey(c.cueIndex)) continue;
+            final src = (c.originalText ?? '').trim();
+            final tgt = c.text.trim();
+            if (src.isNotEmpty && tgt.isNotEmpty) {
+              final key = TranslationCacheGlossary.buildCacheKey(
+                sourceText: src,
+                sourceLang: _sourceLang,
+                targetLang: _targetLang,
+                modelId: installedPack.id,
+                glossarySignature: glossarySig,
+              );
+              await db.putTranslationMemory(
+                cacheKey: key,
+                sourceLang: _sourceLang,
+                targetLang: _targetLang,
+                sourceText: src,
+                translatedText: tgt,
+                modelId: installedPack.id,
+              );
+            }
+          }
+        }
+        if (!mounted) return;
         setState(() {
           _isTranslatingSubtitles = false;
           _translatedCues = event.cues;
           _successfulCuesCount = event.successCount;
           _failedCuesCount = event.failedCount;
+          _failedCueIndexes
+            ..clear()
+            ..addAll(event.failedCueErrors.keys);
           _translationStatus = _failedCuesCount > 0
               ? 'Completed: $_successfulCuesCount translated, $_failedCuesCount failed.'
-              : 'Translation completed: $_successfulCuesCount cues translated.';
+              : 'Translation completed: $_successfulCuesCount cues translated'
+                  '${event.cacheHitCount > 0 ? ' (${event.cacheHitCount} cached)' : ''}.';
         });
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -576,6 +650,20 @@ class _TranslateScreenState extends ConsumerState<TranslateScreen> with SingleTi
                       _translatedCues.isNotEmpty ? 'Re-Translate All Subtitles' : 'Translate All Cues with Neural Engine',
                     ),
                     onPressed: isPackInstalled ? () => _startSubtitleTranslation(matchingPack) : null,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 40,
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.menu_book_rounded, size: 18),
+                    label: const Text('Glossary & Translation Cache'),
+                    onPressed: () => showGlossaryAndTmSheet(
+                      context,
+                      initialSourceLang: _sourceLang,
+                      initialTargetLang: _targetLang,
+                    ),
                   ),
                 ),
                 if (_failedCuesCount > 0) ...[

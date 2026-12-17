@@ -13,9 +13,11 @@ import '../../../data/serializers/ass_serializer.dart';
 import '../../../data/serializers/srt_serializer.dart';
 import '../../../data/serializers/txt_serializer.dart';
 import '../../../data/serializers/vtt_serializer.dart';
+import '../../../domain/entities/performance_profile.dart';
 import '../../../domain/entities/processing_job.dart';
 import '../../../domain/entities/project.dart';
 import '../../../domain/entities/subtitle_cue.dart';
+import '../../../domain/services/subtitle_export_service.dart';
 import '../../../native/storage/media_library_service.dart';
 import '../../providers.dart';
 
@@ -161,9 +163,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         await _queueItemsForTranscription([item]);
       }
     } else {
-      final mediaItems = items.where((i) => i.type == MediaLibraryType.video || i.type == MediaLibraryType.audio).toList();
+      final mediaItems = items
+          .where((i) => i.type == MediaLibraryType.video || i.type == MediaLibraryType.audio)
+          .toList();
       if (mediaItems.isNotEmpty) {
         await _queueItemsForTranscription(mediaItems);
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Selected files did not include supported audio or video formats.')),
+        );
       }
     }
   }
@@ -220,10 +228,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
   Future<void> _queueItemsForTranscription(List<MediaLibraryItem> items) async {
     final settings = ref.read(settingsProvider);
+    ref.invalidate(whisperModelsProvider);
     final models = await ref.read(whisperModelsProvider.future);
-    final hasInstalled = models.any((m) => m.isInstalled);
+    final chosenModel = models
+            .where((m) => m.id == settings.selectedModelId && m.isInstalled)
+            .firstOrNull ??
+        models.where((m) => m.isInstalled).firstOrNull;
 
-    if (!hasInstalled && settings.defaultExecutionMode.name == 'local') {
+    if (chosenModel == null && settings.defaultExecutionMode.name == 'local') {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -235,13 +247,22 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       return;
     }
 
+    final effectiveModelId = chosenModel?.id ?? settings.selectedModelId;
+    if (chosenModel != null && chosenModel.id != settings.selectedModelId) {
+      ref.read(settingsProvider.notifier).setModelId(chosenModel.id);
+    }
+
     final db = AppDatabase();
     final now = DateTime.now();
     final jobs = <ProcessingJob>[];
+    final skippedNames = <String>[];
 
     for (int i = 0; i < items.length; i++) {
       final item = items[i];
-      if (!await _libService.checkUriReadable(item.uri)) continue;
+      if (!await _libService.checkUriReadable(item.uri)) {
+        skippedNames.add(item.name);
+        continue;
+      }
 
       await db.recordRecentMediaItem({
         'uri': item.uri,
@@ -264,7 +285,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         mediaPath: item.uri,
         sourceLanguage: 'auto',
         durationMs: item.durationMs,
-        selectedModel: settings.selectedModelId,
+        selectedModel: effectiveModelId,
         status: ProjectStatus.created,
         executionMode: settings.defaultExecutionMode,
         outputMode: settings.defaultOutputMode,
@@ -280,25 +301,44 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         currentStep: 'Queued from Media Library',
         createdAt: now.add(Duration(milliseconds: i)),
         inputPath: item.uri,
-        selectedModel: settings.selectedModelId,
+        selectedModel: effectiveModelId,
         priority: 100 + i * 10,
         executionMode: settings.defaultExecutionMode,
         performanceProfile: settings.performanceProfile,
       ));
     }
 
+    if (skippedNames.isNotEmpty && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not access: ${skippedNames.join(', ')}'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    }
+
     if (jobs.isNotEmpty) {
       await ref.read(jobsProvider.notifier).addBatchJobs(jobs);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Added ${jobs.length} file(s) to Processing Queue.')),
+        final messenger = ScaffoldMessenger.of(context);
+        messenger.clearSnackBars();
+        messenger.showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 2),
+            content: Text(
+              'Transcribing ${jobs.length} file(s) with ${chosenModel?.displayName ?? effectiveModelId}...',
+            ),
+          ),
         );
+        context.push('/batch-queue');
       }
     }
-    setState(() {
-      _multiSelect = false;
-      _selectedUris.clear();
-    });
+    if (mounted) {
+      setState(() {
+        _multiSelect = false;
+        _selectedUris.clear();
+      });
+    }
   }
 
   List<MediaLibraryItem> _filteredItems(List<Project> projects) {
@@ -371,12 +411,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   void _showDetails(MediaLibraryItem item) {
     showModalBottomSheet(
       context: context,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+      useSafeArea: true,
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             Text(item.name, style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
             const SizedBox(height: 12),
             _detailRow('Type', '${item.type.name.toUpperCase()} (${item.formatExtension})'),
@@ -417,6 +460,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ],
             ),
           ],
+        ),
         ),
       ),
     );
@@ -525,6 +569,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               }),
             ),
           ] else ...[
+            if (projects.isNotEmpty)
+              IconButton(
+                icon: const Icon(Icons.drive_file_move_outlined),
+                tooltip: 'Batch Export Projects',
+                onPressed: () => _openBatchExportDialog(projects),
+              ),
             IconButton(
               icon: Icon(_isGrid ? Icons.view_list_rounded : Icons.grid_view_rounded),
               tooltip: 'Toggle Grid/List',
@@ -852,6 +902,196 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           },
         );
       },
+    );
+  }
+
+  Future<void> _openBatchExportDialog(List<Project> projects) async {
+    final eligible = projects.where((pr) => pr.cueCount > 0).toList();
+    if (eligible.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No projects with subtitle cues to export.')),
+      );
+      return;
+    }
+
+    final settings = ref.read(settingsProvider);
+    final selectedIds = eligible.map((e) => e.id).toSet();
+    String format = settings.defaultExportFormat;
+    SubtitleOutputMode mode = settings.defaultOutputMode;
+    bool includeBom = false;
+    bool exporting = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setDialogState) => AlertDialog(
+          title: const Text('Batch Export Projects'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        '${selectedIds.length} of ${eligible.length} projects',
+                        style: Theme.of(dCtx).textTheme.labelMedium,
+                      ),
+                      TextButton(
+                        onPressed: exporting
+                            ? null
+                            : () => setDialogState(() {
+                                  if (selectedIds.length == eligible.length) {
+                                    selectedIds.clear();
+                                  } else {
+                                    selectedIds.addAll(eligible.map((e) => e.id));
+                                  }
+                                }),
+                        child: Text(
+                          selectedIds.length == eligible.length
+                              ? 'Deselect All'
+                              : 'Select All',
+                        ),
+                      ),
+                    ],
+                  ),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 190),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: eligible.length,
+                      itemBuilder: (_, idx) {
+                        final pr = eligible[idx];
+                        return CheckboxListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          value: selectedIds.contains(pr.id),
+                          title: Text(pr.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text('${pr.cueCount} cues'),
+                          onChanged: exporting
+                              ? null
+                              : (v) => setDialogState(() {
+                                    if (v == true) {
+                                      selectedIds.add(pr.id);
+                                    } else {
+                                      selectedIds.remove(pr.id);
+                                    }
+                                  }),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: format,
+                    decoration: const InputDecoration(
+                      labelText: 'Export Format',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'srt', child: Text('SubRip (.srt)')),
+                      DropdownMenuItem(value: 'vtt', child: Text('WebVTT (.vtt)')),
+                      DropdownMenuItem(value: 'ass', child: Text('Advanced SSA (.ass)')),
+                      DropdownMenuItem(value: 'txt', child: Text('Plain Transcript (.txt)')),
+                    ],
+                    onChanged: exporting
+                        ? null
+                        : (v) {
+                            if (v != null) setDialogState(() => format = v);
+                          },
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<SubtitleOutputMode>(
+                    initialValue: mode,
+                    decoration: const InputDecoration(
+                      labelText: 'Language Track',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: SubtitleOutputMode.values
+                        .map((m) => DropdownMenuItem(value: m, child: Text(m.displayName)))
+                        .toList(),
+                    onChanged: exporting
+                        ? null
+                        : (v) {
+                            if (v != null) setDialogState(() => mode = v);
+                          },
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: includeBom,
+                    onChanged: exporting
+                        ? null
+                        : (v) => setDialogState(() => includeBom = v ?? false),
+                    title: const Text('Include UTF-8 BOM (for legacy players)'),
+                  ),
+                  if (exporting) ...[
+                    const SizedBox(height: 6),
+                    const LinearProgressIndicator(),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: exporting ? null : () => Navigator.pop(dCtx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton.icon(
+              icon: const Icon(Icons.download_done_rounded, size: 18),
+              label: const Text('Export Selected'),
+              onPressed: (exporting || selectedIds.isEmpty)
+                  ? null
+                  : () async {
+                      setDialogState(() => exporting = true);
+                      try {
+                        final db = AppDatabase();
+                        final items = <({String projectName, List<SubtitleCue> cues})>[];
+                        for (final pr in eligible) {
+                          if (!selectedIds.contains(pr.id)) continue;
+                          final cues = await db.getCuesForProject(pr.id);
+                          if (cues.isNotEmpty) {
+                            items.add((projectName: pr.name, cues: cues));
+                          }
+                        }
+                        final results = await SubtitleExportService.exportBatch(
+                          items: items,
+                          format: format,
+                          outputMode: mode,
+                          includeUtf8Bom: includeBom,
+                          saveToPublicDownloads: settings.exportToPublicDownloads,
+                          customTreeUri: settings.customExportDirectoryUri,
+                        );
+                        if (dCtx.mounted) Navigator.pop(dCtx);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Batch exported ${results.length} .${format.toUpperCase()} file(s).',
+                              ),
+                              backgroundColor: const Color(0xFF10B981),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        if (dCtx.mounted) setDialogState(() => exporting = false);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Batch export failed: $e')),
+                          );
+                        }
+                      }
+                    },
+            ),
+          ],
+        ),
+      ),
     );
   }
 

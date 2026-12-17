@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import '../../native/translation/onnx_translation_engine.dart';
 import '../entities/performance_profile.dart';
 import '../entities/subtitle_cue.dart';
+import 'translation_cache_glossary.dart';
 
 sealed class TranslationEvent {}
 
@@ -29,11 +30,15 @@ class TranslationFinishedEvent extends TranslationEvent {
   final List<SubtitleCue> cues;
   final int successCount;
   final int failedCount;
+  final Map<int, String> failedCueErrors;
+  final int cacheHitCount;
 
   TranslationFinishedEvent({
     required this.cues,
     required this.successCount,
     required this.failedCount,
+    this.failedCueErrors = const {},
+    this.cacheHitCount = 0,
   });
 }
 
@@ -50,6 +55,9 @@ class _WorkerParams {
   final String packLocalPath;
   final SubtitleOutputMode outputMode;
   final List<int>? retryCueIndexes;
+  final List<Map<String, dynamic>> glossaryRules;
+  final bool contextAware;
+  final List<int> cachedCueIndexes;
 
   const _WorkerParams({
     required this.sendPort,
@@ -59,6 +67,9 @@ class _WorkerParams {
     required this.packLocalPath,
     required this.outputMode,
     this.retryCueIndexes,
+    this.glossaryRules = const [],
+    this.contextAware = true,
+    this.cachedCueIndexes = const [],
   });
 }
 
@@ -80,6 +91,9 @@ class BackgroundTranslationService {
     required String packLocalPath,
     SubtitleOutputMode outputMode = SubtitleOutputMode.translatedOnly,
     List<int>? retryCueIndexes,
+    List<GlossaryRule> glossaryRules = const [],
+    bool contextAware = true,
+    Set<int> cachedCueIndexes = const {},
   }) {
     final controller = StreamController<TranslationEvent>.broadcast();
     final receivePort = ReceivePort();
@@ -106,6 +120,9 @@ class BackgroundTranslationService {
       packLocalPath: packLocalPath,
       outputMode: outputMode,
       retryCueIndexes: retryCueIndexes,
+      glossaryRules: glossaryRules.map((g) => g.toMap()).toList(),
+      contextAware: contextAware,
+      cachedCueIndexes: cachedCueIndexes.toList(),
     );
 
     Isolate.spawn<_WorkerParams>(_workerEntryPoint, params).then((spawned) {
@@ -141,11 +158,18 @@ class BackgroundTranslationService {
         } else if (type == 'finished') {
           final listMaps = message['cues'] as List<dynamic>? ?? [];
           final listCues = listMaps.map((m) => SubtitleCue.fromMap(m as Map<String, dynamic>)).toList();
+          final rawErrMap = (message['failedErrors'] as Map?) ?? const {};
+          final errMap = <int, String>{
+            for (final entry in rawErrMap.entries)
+              int.tryParse(entry.key.toString()) ?? 0: entry.value.toString(),
+          };
           if (!controller.isClosed) {
             controller.add(TranslationFinishedEvent(
               cues: listCues,
               successCount: message['success'] as int? ?? 0,
               failedCount: message['failed'] as int? ?? 0,
+              failedCueErrors: errMap,
+              cacheHitCount: message['cacheHits'] as int? ?? 0,
             ));
             controller.close();
           }
@@ -190,13 +214,30 @@ class BackgroundTranslationService {
     final List<Map<String, dynamic>> results = [];
     int successCount = 0;
     int failedCount = 0;
+    int cacheHitCount = 0;
+    final Map<int, String> failedErrors = {};
     final retrySet = params.retryCueIndexes?.toSet();
+    final cachedSet = params.cachedCueIndexes.toSet();
+    final rules = params.glossaryRules.map(GlossaryRule.fromMap).toList();
+    String? previousIncompleteSource;
 
     for (int i = 0; i < totalCues; i++) {
       if (cancelRequested) break;
 
       final cueMap = params.rawCues[i];
       final cue = SubtitleCue.fromMap(cueMap);
+
+      if (cachedSet.contains(cue.cueIndex)) {
+        results.add(cueMap);
+        cacheHitCount++;
+        successCount++;
+        final prevRaw = (cue.originalText ?? cue.text).trim();
+        previousIncompleteSource =
+            (prevRaw.isNotEmpty && !RegExp(r'[.?!।]$').hasMatch(prevRaw))
+                ? prevRaw
+                : null;
+        continue;
+      }
 
       if (retrySet != null && !retrySet.contains(cue.cueIndex)) {
         results.add(cueMap);
@@ -211,13 +252,32 @@ class BackgroundTranslationService {
 
       Map<String, dynamic>? updatedCueMap;
       try {
-        final translatedText = await engine.translateText(
-          text: sourceText,
-          sourceLang: params.sourceLang,
-          targetLang: params.targetLang,
-          packLocalPath: params.packLocalPath,
-          cueIndex: cue.cueIndex,
-        );
+        final protectedTags = TranslationCacheGlossary.protectSubtitleTags(sourceText);
+        final exactGlossary =
+            TranslationCacheGlossary.matchExactGlossary(protectedTags.cleanText, rules);
+
+        String translatedCore;
+        if (exactGlossary != null) {
+          translatedCore = exactGlossary;
+        } else {
+          final hint = params.contextAware ? previousIncompleteSource : null;
+          final rawOut = await engine.translateText(
+            text: protectedTags.cleanText,
+            sourceLang: params.sourceLang,
+            targetLang: params.targetLang,
+            packLocalPath: params.packLocalPath,
+            cueIndex: cue.cueIndex,
+            previousContext: hint,
+          );
+          translatedCore = TranslationCacheGlossary.applyGlossaryAndPunctuationPostEdit(
+            sourceText: protectedTags.cleanText,
+            translatedText: rawOut,
+            rules: rules,
+          );
+        }
+
+        final translatedText =
+            TranslationCacheGlossary.restoreSubtitleTags(translatedCore, protectedTags);
 
         final displayText = params.outputMode == SubtitleOutputMode.bilingual
             ? '$sourceText\n$translatedText'
@@ -230,9 +290,13 @@ class BackgroundTranslationService {
         updatedCueMap = updatedCue.toMap();
         results.add(updatedCueMap);
         successCount++;
+        previousIncompleteSource =
+            !RegExp(r'[.?!।]$').hasMatch(sourceText) ? sourceText : null;
       } catch (err) {
         failedCount++;
+        failedErrors[cue.cueIndex] = err.toString();
         results.add(cueMap);
+        previousIncompleteSource = null;
         if (kDebugMode) {
           debugPrint('Worker translation error on cue #${cue.cueIndex}: $err');
         }
@@ -241,8 +305,9 @@ class BackgroundTranslationService {
       final elapsedMs = stopwatch.elapsedMilliseconds;
       int? etaMs;
       final done = successCount + failedCount;
-      if (done > 0) {
-        final avgMs = elapsedMs / done;
+      final inferredCount = (done - cacheHitCount).clamp(0, totalCues);
+      if (inferredCount > 0 && elapsedMs > 0) {
+        final avgMs = elapsedMs / inferredCount;
         etaMs = (avgMs * (totalCues - done)).round();
       }
 
@@ -265,6 +330,10 @@ class BackgroundTranslationService {
       'cues': results,
       'success': successCount,
       'failed': failedCount,
+      'failedErrors': {
+        for (final e in failedErrors.entries) e.key.toString(): e.value,
+      },
+      'cacheHits': cacheHitCount,
     });
   }
 }

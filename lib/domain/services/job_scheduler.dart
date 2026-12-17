@@ -180,7 +180,7 @@ class JobScheduler {
           resolvedMediaPath.startsWith('content://')) {
         resolvedMediaPath = await MediaLibraryService().materializeToLocalPath(
           resolvedMediaPath,
-          fileName: project.name,
+          fileName: project.name.contains('.') ? project.name : null,
         );
         materializedTempPath = resolvedMediaPath;
       }
@@ -199,6 +199,7 @@ class JobScheduler {
           final extractedFile = await _audioExtractor.extractAudio(
             inputPath: resolvedMediaPath,
             knownDurationMs: project.durationMs,
+            applyNoiseReduction: settings.noiseReduction,
             isCancelled: () => _cancelledJobIds.contains(job.id) || _pausedJobIds.contains(job.id),
             onProgress: (p, s) {
               tracker.updateStage(PipelineStage.extraction, p);
@@ -291,6 +292,10 @@ class JobScheduler {
           availableRamBytes: diag.availableRamBytes,
           enableVad: settings.enableVad,
           normalizeAudio: settings.normalizeAudio,
+          noiseReduction: settings.noiseReduction,
+          wordTimestamps: settings.wordTimestamps,
+          suppressHallucinations: settings.suppressHallucinations,
+          vadSilenceThreshold: settings.vadSilenceThreshold,
           existingCues: existingCues,
           isCancelled: () => _cancelledJobIds.contains(job.id),
           isPaused: () => _pausedJobIds.contains(job.id),

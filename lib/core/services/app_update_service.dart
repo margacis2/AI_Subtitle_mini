@@ -27,7 +27,7 @@ class AppUpdateInfo {
 class AppUpdateService {
   AppUpdateService._();
 
-  static const String currentVersion = '2.0.3';
+  static const String currentVersion = '2.0.4';
   static const String repoSlug = 'margacis2/AI_Subtitle_mini';
   static const String latestReleaseApiUrl =
       'https://api.github.com/repos/$repoSlug/releases/latest';

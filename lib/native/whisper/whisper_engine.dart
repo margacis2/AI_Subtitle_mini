@@ -14,6 +14,8 @@ class WhisperTranscriptionMetrics {
   final int audioDurationMs;
   final double rtf;
   final String? detectedLanguage;
+  final double? languageConfidence;
+  final int recoveredChunks;
 
   const WhisperTranscriptionMetrics({
     required this.cues,
@@ -22,6 +24,8 @@ class WhisperTranscriptionMetrics {
     required this.audioDurationMs,
     required this.rtf,
     this.detectedLanguage,
+    this.languageConfidence,
+    this.recoveredChunks = 0,
   });
 }
 
@@ -37,6 +41,10 @@ class _IsolateTranscodeArgs {
   final int availableRamBytes;
   final bool enableVad;
   final bool normalizeAudio;
+  final bool noiseReduction;
+  final bool wordTimestamps;
+  final bool suppressHallucinations;
+  final double vadSilenceThreshold;
   final List<Map<String, dynamic>> existingCues;
 
   const _IsolateTranscodeArgs({
@@ -51,6 +59,10 @@ class _IsolateTranscodeArgs {
     required this.availableRamBytes,
     required this.enableVad,
     required this.normalizeAudio,
+    required this.noiseReduction,
+    required this.wordTimestamps,
+    required this.suppressHallucinations,
+    required this.vadSilenceThreshold,
     required this.existingCues,
   });
 }
@@ -75,6 +87,10 @@ class WhisperEngine {
     int availableRamBytes = 0,
     bool enableVad = true,
     bool normalizeAudio = true,
+    bool noiseReduction = false,
+    bool wordTimestamps = false,
+    bool suppressHallucinations = true,
+    double vadSilenceThreshold = 0.0022,
     List<SubtitleCue>? existingCues,
     Future<void> Function(List<SubtitleCue> newlyGenerated, List<SubtitleCue> allAccumulated)? onCuesGenerated,
     required void Function(double progress, String step) onProgress,
@@ -129,6 +145,10 @@ class WhisperEngine {
           availableRamBytes: availableRamBytes,
           enableVad: enableVad,
           normalizeAudio: normalizeAudio,
+          noiseReduction: noiseReduction,
+          wordTimestamps: wordTimestamps,
+          suppressHallucinations: suppressHallucinations,
+          vadSilenceThreshold: vadSilenceThreshold,
           existingCues: (existingCues ?? []).map((c) => c.toMap()).toList(),
         ),
       );
@@ -173,6 +193,8 @@ class WhisperEngine {
             audioDurationMs: msg['audioDurationMs'] as int? ?? 0,
             rtf: (msg['rtf'] as num?)?.toDouble() ?? 0.0,
             detectedLanguage: msg['detectedLanguage'] as String?,
+            languageConfidence: (msg['languageConfidence'] as num?)?.toDouble(),
+            recoveredChunks: msg['recoveredChunks'] as int? ?? 0,
           );
           if (!completer.isCompleted) completer.complete(metrics);
         } else if (type == 'error') {
@@ -228,7 +250,7 @@ class WhisperEngine {
         args.audioPath,
         targetChunkMs: args.targetChunkMs,
         overlapMs: 1500,
-        silenceRmsThreshold: args.enableVad ? 0.0022 : 0.0,
+        silenceRmsThreshold: args.enableVad ? args.vadSilenceThreshold : 0.0,
       );
 
       if (chunks == null || chunks.isEmpty) {
@@ -266,6 +288,8 @@ class WhisperEngine {
       final jobStopwatch = Stopwatch()..start();
       List<SubtitleCue> allCues = args.existingCues.map(SubtitleCue.fromMap).toList();
       String? detectedLanguage;
+      double? languageConfidence;
+      int recoveredChunks = 0;
       double emaChunkMs = 0.0;
       int totalAudioProcessedMs = 0;
 
@@ -300,7 +324,7 @@ class WhisperEngine {
         }
 
         final chunkWatch = Stopwatch()..start();
-        final res = ffi.transcribeWindow(
+        var res = ffi.transcribeWindow(
           wavPath: args.audioPath,
           modelPath: args.modelPath,
           startMs: chunk.startMs,
@@ -309,25 +333,62 @@ class WhisperEngine {
           threads: args.threadCount,
           translateToEn: false,
           normalizeAudio: args.normalizeAudio,
+          noiseReduction: args.noiseReduction,
+          wordTimestamps: args.wordTimestamps,
+          suppressHallucinations: args.suppressHallucinations,
         );
         chunkWatch.stop();
 
-        final status = res['status'] as int? ?? 4;
+        var status = res['status'] as int? ?? 4;
         if (status == 3) {
           args.sendPort.send({'type': 'error', 'error': 'Transcription cancelled by user.'});
           return;
         }
-        if (status != 0) {
+        // Chunk failure recovery: retry once with safe fallback params if transient chunk failure
+        if (status != 0 && status != 2) {
+          final retryRes = ffi.transcribeWindow(
+            wavPath: args.audioPath,
+            modelPath: args.modelPath,
+            startMs: chunk.startMs,
+            endMs: chunk.endMs,
+            language: args.language,
+            threads: 2,
+            translateToEn: false,
+            normalizeAudio: false,
+            noiseReduction: false,
+            wordTimestamps: false,
+            suppressHallucinations: args.suppressHallucinations,
+          );
+          final retryStatus = retryRes['status'] as int? ?? 4;
+          if (retryStatus == 3) {
+            args.sendPort.send({'type': 'error', 'error': 'Transcription cancelled by user.'});
+            return;
+          }
+          if (retryStatus == 0) {
+            res = retryRes;
+            status = 0;
+            recoveredChunks++;
+          }
+        }
+        if (status == 2) {
           args.sendPort.send({
             'type': 'error',
-            'error': res['error'] as String? ?? 'Whisper native inference failed (status $status)',
+            'error': res['error'] as String? ?? 'Whisper model failed to load (status $status)',
           });
           return;
+        }
+        if (status != 0) {
+          // Skip faulty single chunk rather than discarding the rest of a long file
+          continue;
         }
 
         final lang = res['detected_language'] as String?;
         if (lang != null && lang.isNotEmpty) {
           detectedLanguage ??= lang;
+        }
+        final langConf = (res['language_confidence'] as num?)?.toDouble();
+        if (langConf != null && langConf > 0) {
+          languageConfidence ??= langConf;
         }
 
         final chunkElapsedMs = chunkWatch.elapsedMilliseconds;
@@ -384,6 +445,8 @@ class WhisperEngine {
         'audioDurationMs': totalAudioMs,
         'rtf': rtf,
         'detectedLanguage': detectedLanguage,
+        'languageConfidence': languageConfidence,
+        'recoveredChunks': recoveredChunks,
       });
     } catch (e) {
       if (kDebugMode) {

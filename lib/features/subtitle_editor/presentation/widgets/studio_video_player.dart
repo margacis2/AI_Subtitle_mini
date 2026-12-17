@@ -23,6 +23,8 @@ class StudioVideoPlayer extends StatefulWidget {
   final ValueListenable<int> playheadMs;
   final SubtitleCue? Function(int posMs) activeCueAt;
   final SubtitleStyle style;
+  final int subtitleOffsetMs;
+  final bool dualLanguagePreview;
   final bool isFullscreen;
   final bool isLandscape;
   final VoidCallback onToggleFullscreen;
@@ -37,6 +39,8 @@ class StudioVideoPlayer extends StatefulWidget {
     required this.playheadMs,
     required this.activeCueAt,
     required this.style,
+    this.subtitleOffsetMs = 0,
+    this.dualLanguagePreview = false,
     required this.isFullscreen,
     required this.isLandscape,
     required this.onToggleFullscreen,
@@ -208,64 +212,123 @@ class _StudioVideoPlayerState extends State<StudioVideoPlayer> {
                     final effectiveFontSize = (widget.style.fontSize *
                             (widget.isLandscape ? 1.05 : widthScale))
                         .clamp(9.5, isPortraitVideo ? 15.0 : 22.0);
-                    final hMargin = (boxW * 0.05).clamp(6.0, 20.0);
+                    final hMargin = (boxW * 0.04).clamp(6.0, 18.0);
                     final vMargin = widget.isFullscreen
-                        ? (boxH * 0.10).clamp(16.0, 44.0)
-                        : (boxH * 0.14).clamp(10.0, 36.0);
+                        ? (boxH * 0.08).clamp(14.0, 36.0)
+                        : (boxH * 0.06).clamp(8.0, 20.0);
+                    final bottomClearance =
+                        (_showControls &&
+                                widget.style.alignment !=
+                                    SubtitleAlignment.topCenter)
+                            ? (vMargin + 38.0)
+                            : vMargin;
 
                     return ValueListenableBuilder<int>(
                       valueListenable: widget.playheadMs,
                       builder: (context, posMs, _) {
-                        final activeCue = widget.activeCueAt(posMs);
-                        if (activeCue == null) return const SizedBox.shrink();
+                        final effectiveMs =
+                            (posMs - widget.subtitleOffsetMs).clamp(0, 86400000);
+                        final activeCue = widget.activeCueAt(effectiveMs);
+                        if (activeCue == null || activeCue.text.trim().isEmpty) {
+                          return const SizedBox.shrink();
+                        }
+                        final hasDualOriginal = widget.dualLanguagePreview &&
+                            activeCue.originalText != null &&
+                            activeCue.originalText!.trim().isNotEmpty &&
+                            activeCue.originalText!.trim() !=
+                                activeCue.text.trim();
+
                         return Align(
                           alignment: widget.style.alignment.alignment,
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth: boxW * 0.92,
-                              maxHeight: boxH * 0.34,
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              left: hMargin,
+                              right: hMargin,
+                              top: vMargin,
+                              bottom: bottomClearance,
                             ),
-                            child: Container(
-                              margin: EdgeInsets.symmetric(
-                                horizontal: hMargin,
-                                vertical: vMargin,
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: boxW * 0.92,
+                                maxHeight: boxH * 0.42,
                               ),
-                              padding: EdgeInsets.symmetric(
-                                horizontal: isPortraitVideo ? 8 : 10,
-                                vertical: isPortraitVideo ? 3 : 4,
-                              ),
+                              child: Container(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: isPortraitVideo ? 8 : 10,
+                                  vertical: isPortraitVideo ? 3 : 4,
+                                ),
                               decoration: BoxDecoration(
                                 color: widget.style.backgroundColor,
                                 borderRadius: BorderRadius.circular(4),
                               ),
-                              child: Text(
-                                activeCue.text,
-                                textAlign: widget.style.alignment.textAlign,
-                                maxLines: isPortraitVideo ? 3 : 4,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontFamily: widget.style.fontFamily,
-                                  fontSize: effectiveFontSize,
-                                  height: 1.25,
-                                  fontWeight: widget.style.isBold
-                                      ? FontWeight.bold
-                                      : FontWeight.normal,
-                                  fontStyle: widget.style.isItalic
-                                      ? FontStyle.italic
-                                      : FontStyle.normal,
-                                  color: widget.style.textColor,
-                                  shadows: [
-                                    Shadow(
-                                      color: widget.style.outlineColor,
-                                      blurRadius:
-                                          widget.style.outlineWidth * 2,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (hasDualOriginal) ...[
+                                    Text(
+                                      activeCue.originalText!,
+                                      textAlign:
+                                          widget.style.alignment.textAlign,
+                                      maxLines: isPortraitVideo ? 2 : 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontFamily: widget.style.fontFamily,
+                                        fontSize: (effectiveFontSize * 0.78)
+                                            .clamp(8.5, 16.0),
+                                        height: 1.2,
+                                        fontStyle: FontStyle.italic,
+                                        color: widget.style.textColor
+                                            .withValues(alpha: 0.84),
+                                        shadows: widget.style.outlineWidth > 0
+                                            ? [
+                                                Shadow(
+                                                  color:
+                                                      widget.style.outlineColor,
+                                                  blurRadius:
+                                                      widget.style.outlineWidth *
+                                                          2,
+                                                ),
+                                              ]
+                                            : null,
+                                      ),
                                     ),
+                                    const SizedBox(height: 2),
                                   ],
-                                ),
+                                  Text(
+                                    activeCue.text,
+                                    textAlign: widget.style.alignment.textAlign,
+                                    maxLines: isPortraitVideo ? 3 : 4,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: widget.style.fontFamily,
+                                      fontSize: effectiveFontSize,
+                                      height: 1.25,
+                                      fontWeight: widget.style.isBold
+                                          ? FontWeight.bold
+                                          : FontWeight.normal,
+                                      fontStyle: widget.style.isItalic
+                                          ? FontStyle.italic
+                                          : FontStyle.normal,
+                                      color: widget.style.textColor,
+                                      shadows: widget.style.outlineWidth > 0
+                                          ? [
+                                              Shadow(
+                                                color:
+                                                    widget.style.outlineColor,
+                                                blurRadius:
+                                                    widget.style.outlineWidth *
+                                                        2,
+                                              ),
+                                            ]
+                                          : null,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
-                        );
+                        ),
+                      );
                       },
                     );
                   },
