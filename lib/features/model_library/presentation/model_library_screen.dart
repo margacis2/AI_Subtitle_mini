@@ -46,9 +46,17 @@ class _ModelLibraryScreenState extends ConsumerState<ModelLibraryScreen> {
     _dlManager.startOrResumeDownload(
       model,
       customDirectory: customDir,
-      onCompleted: () {
+      onCompleted: () async {
         ref.invalidate(whisperModelsProvider);
         ref.invalidate(diagnosticsProvider);
+        final updatedModels = await ref.read(whisperModelsProvider.future);
+        final currentSelected = ref.read(settingsProvider).selectedModelId;
+        final currentInstalled = updatedModels.any(
+          (m) => m.id == currentSelected && m.isInstalled,
+        );
+        if (!currentInstalled) {
+          ref.read(settingsProvider.notifier).setModelId(model.id);
+        }
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('${model.displayName} installed and SHA-256 verified.')),
@@ -96,6 +104,7 @@ class _ModelLibraryScreenState extends ConsumerState<ModelLibraryScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final modelsAsync = ref.watch(whisperModelsProvider);
+    final selectedModelId = ref.watch(settingsProvider.select((s) => s.selectedModelId));
     final diagAsync = ref.watch(diagnosticsProvider);
     final availRamMb = diagAsync.maybeWhen(data: (d) => d.availableRamMb, orElse: () => 0);
     final modelsBytes = diagAsync.maybeWhen(data: (d) => d.whisperModelsBytes, orElse: () => 0);
@@ -292,12 +301,29 @@ class _ModelLibraryScreenState extends ConsumerState<ModelLibraryScreen> {
                             ),
                           ] else if (model.isInstalled) ...[
                             Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text(
-                                  'Installed & Verified',
-                                  style: TextStyle(color: Colors.green, fontWeight: FontWeight.w600),
+                                Expanded(
+                                  child: Text(
+                                    selectedModelId == model.id
+                                        ? 'Active Default Model'
+                                        : 'Installed & Verified',
+                                    style: TextStyle(
+                                      color: selectedModelId == model.id
+                                          ? theme.colorScheme.primary
+                                          : Colors.green,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
                                 ),
+                                if (selectedModelId != model.id) ...[
+                                  TextButton(
+                                    onPressed: () => ref
+                                        .read(settingsProvider.notifier)
+                                        .setModelId(model.id),
+                                    child: const Text('Set Default'),
+                                  ),
+                                  const SizedBox(width: 4),
+                                ],
                                 OutlinedButton.icon(
                                   icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 18),
                                   label: const Text('Delete', style: TextStyle(color: Colors.redAccent)),

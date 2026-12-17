@@ -117,6 +117,26 @@ AI_SUB_EXPORT int32_t ai_sub_transcribe_window(
     void* user_data,
     char** out_json);
 
+/**
+ * Extended window transcription supporting optional gentle noise reduction,
+ * token/word-level timestamps, and anti-hallucination suppression filters.
+ */
+AI_SUB_EXPORT int32_t ai_sub_transcribe_window_ex(
+    const char* wav_path,
+    const char* model_path,
+    int32_t start_ms,
+    int32_t end_ms,
+    const char* language,
+    int32_t threads,
+    int32_t translate_to_en,
+    int32_t normalize_audio,
+    int32_t noise_reduction,
+    int32_t word_timestamps,
+    int32_t suppress_hallucinations,
+    AiSubProgressCb progress_cb,
+    void* user_data,
+    char** out_json);
+
 AI_SUB_EXPORT void ai_sub_request_cancel(void);
 AI_SUB_EXPORT void ai_sub_reset_cancel(void);
 AI_SUB_EXPORT void ai_sub_free_string(char* ptr);

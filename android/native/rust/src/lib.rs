@@ -6,7 +6,7 @@ use std::os::raw::{c_char, c_int};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-use scheduler::{recommend_policy, retry_backoff_ms, ControlState, SchedulerState};
+use scheduler::{can_allocate_model, recommend_policy, retry_backoff_ms, ControlState, SchedulerState};
 use sha256::sha256_file_hex;
 
 static SCHEDULER: OnceLock<Mutex<SchedulerState>> = OnceLock::new();
@@ -202,16 +202,51 @@ pub extern "C" fn rust_sched_retry_backoff_ms(retry_count: i32) -> i64 {
 }
 
 #[no_mangle]
+pub extern "C" fn rust_sched_project_id(id: *const c_char) -> *mut c_char {
+    let Some(id_str) = (unsafe { cstr_to_string(id) }) else {
+        return std::ptr::null_mut();
+    };
+    if let Ok(guard) = state().lock() {
+        if let Some(pid) = guard.project_id(&id_str) {
+            return into_c_string(pid.to_string());
+        }
+    }
+    std::ptr::null_mut()
+}
+
+#[no_mangle]
+pub extern "C" fn rust_sched_record_retry(id: *const c_char) -> i32 {
+    let Some(id_str) = (unsafe { cstr_to_string(id) }) else {
+        return -1;
+    };
+    if let Ok(mut guard) = state().lock() {
+        guard.record_retry(&id_str)
+    } else {
+        -1
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn rust_sched_can_allocate_model(model_size_mb: i32, available_ram_mb: i32) -> i32 {
+    if can_allocate_model(model_size_mb, available_ram_mb) {
+        1
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn rust_sched_stats_json() -> *mut c_char {
     if let Ok(guard) = state().lock() {
         let json = format!(
-            "{{\"active\":{},\"queued\":{}}}",
+            "{{\"active\":{},\"queued\":{},\"paused\":{}}}",
             guard.active_count(),
-            guard.queued_count()
+            guard.queued_count(),
+            guard.paused_count()
         );
         into_c_string(json)
     } else {
-        into_c_string("{\"active\":0,\"queued\":0}".to_string())
+        into_c_string("{\"active\":0,\"queued\":0,\"paused\":0}".to_string())
     }
 }
 
@@ -253,7 +288,9 @@ pub extern "C" fn rust_sched_free_string(ptr: *mut c_char) {
 
 #[cfg(test)]
 mod tests {
-    use super::scheduler::{recommend_policy, retry_backoff_ms, ControlState, SchedulerState};
+    use super::scheduler::{
+        can_allocate_model, recommend_policy, retry_backoff_ms, ControlState, SchedulerState,
+    };
     use super::sha256::{sha256_file_hex, Sha256};
     use std::io::Write;
 
@@ -331,5 +368,18 @@ mod tests {
         assert_eq!(fhex, hex);
         assert_eq!(retry_backoff_ms(0), 1000);
         assert_eq!(retry_backoff_ms(10), 30_000);
+    }
+
+    #[test]
+    fn test_retry_tracking_and_memory_guard() {
+        let mut sched = SchedulerState::default();
+        sched.enqueue("j9".into(), "proj9".into(), 10, 5, 500, 123);
+        assert_eq!(sched.project_id("j9"), Some("proj9"));
+        assert_eq!(sched.record_retry("j9"), 1);
+        assert_eq!(sched.record_retry("j9"), 2);
+        assert_eq!(sched.record_retry("missing"), -1);
+
+        assert!(can_allocate_model(150, 1024));
+        assert!(!can_allocate_model(1500, 1024));
     }
 }

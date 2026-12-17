@@ -183,6 +183,39 @@ typedef _TranscribeWindowDart = int Function(
   ffi.Pointer<ffi.Pointer<Utf8>>,
 );
 
+typedef _TranscribeWindowExNative = ffi.Int32 Function(
+  ffi.Pointer<Utf8>,
+  ffi.Pointer<Utf8>,
+  ffi.Int32,
+  ffi.Int32,
+  ffi.Pointer<Utf8>,
+  ffi.Int32,
+  ffi.Int32,
+  ffi.Int32,
+  ffi.Int32,
+  ffi.Int32,
+  ffi.Int32,
+  ffi.Pointer<ffi.NativeFunction<_ProgressCbNative>>,
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<ffi.Pointer<Utf8>>,
+);
+typedef _TranscribeWindowExDart = int Function(
+  ffi.Pointer<Utf8>,
+  ffi.Pointer<Utf8>,
+  int,
+  int,
+  ffi.Pointer<Utf8>,
+  int,
+  int,
+  int,
+  int,
+  int,
+  int,
+  ffi.Pointer<ffi.NativeFunction<_ProgressCbNative>>,
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<ffi.Pointer<Utf8>>,
+);
+
 typedef _VoidFnNative = ffi.Void Function();
 typedef _VoidFnDart = void Function();
 
@@ -379,13 +412,15 @@ class NativeEngineFfi {
     required int threads,
     bool translateToEn = false,
     bool normalizeAudio = true,
+    bool noiseReduction = false,
+    bool wordTimestamps = false,
+    bool suppressHallucinations = true,
   }) {
     final lib = _ensureLoaded();
     if (lib == null) {
       throw UnsupportedError('libai_sub_engine.so is unavailable on this platform');
     }
 
-    final fn = lib.lookupFunction<_TranscribeWindowNative, _TranscribeWindowDart>('ai_sub_transcribe_window');
     final freeStr = lib.lookupFunction<_FreeStringNative, _FreeStringDart>('ai_sub_free_string');
 
     final wavPtr = wavPath.toNativeUtf8();
@@ -394,19 +429,44 @@ class NativeEngineFfi {
     final outJsonPtr = calloc<ffi.Pointer<Utf8>>();
 
     try {
-      fn(
-        wavPtr,
-        modelPtr,
-        startMs,
-        endMs,
-        langPtr,
-        threads,
-        translateToEn ? 1 : 0,
-        normalizeAudio ? 1 : 0,
-        ffi.nullptr,
-        ffi.nullptr,
-        outJsonPtr,
-      );
+      try {
+        final fnEx = lib.lookupFunction<_TranscribeWindowExNative, _TranscribeWindowExDart>(
+          'ai_sub_transcribe_window_ex',
+        );
+        fnEx(
+          wavPtr,
+          modelPtr,
+          startMs,
+          endMs,
+          langPtr,
+          threads,
+          translateToEn ? 1 : 0,
+          normalizeAudio ? 1 : 0,
+          noiseReduction ? 1 : 0,
+          wordTimestamps ? 1 : 0,
+          suppressHallucinations ? 1 : 0,
+          ffi.nullptr,
+          ffi.nullptr,
+          outJsonPtr,
+        );
+      } on ArgumentError {
+        final fn = lib.lookupFunction<_TranscribeWindowNative, _TranscribeWindowDart>(
+          'ai_sub_transcribe_window',
+        );
+        fn(
+          wavPtr,
+          modelPtr,
+          startMs,
+          endMs,
+          langPtr,
+          threads,
+          translateToEn ? 1 : 0,
+          normalizeAudio ? 1 : 0,
+          ffi.nullptr,
+          ffi.nullptr,
+          outJsonPtr,
+        );
+      }
       if (outJsonPtr.value == ffi.nullptr) {
         return {'status': 4, 'error': 'Null native response', 'segments': <dynamic>[]};
       }

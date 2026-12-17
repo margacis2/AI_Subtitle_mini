@@ -197,59 +197,88 @@ class SegmentedDownloader {
     await Future.wait(ranges.map((r) async {
       if (partDone[r.index]) return;
       final partFile = File('$destPath.part${r.index}');
-      final existing = partBytes[r.index];
-      final rangeStart = r.start + existing;
+      final expectedLen = r.end - r.start + 1;
 
-      final resp = await dio.get<ResponseBody>(
-        url,
-        cancelToken: cancelToken,
-        options: Options(
-          responseType: ResponseType.stream,
-          headers: {'Range': 'bytes=$rangeStart-${r.end}'},
-          followRedirects: true,
-          validateStatus: (s) => s != null && (s == 200 || s == 206),
-        ),
-      );
+      const maxSegmentAttempts = 3;
+      for (int attempt = 1; attempt <= maxSegmentAttempts; attempt++) {
+        try {
+          final existing = await partFile.exists() ? await partFile.length() : 0;
+          partBytes[r.index] = existing;
+          if (existing == expectedLen) {
+            partDone[r.index] = true;
+            emitProgress();
+            return;
+          } else if (existing > expectedLen) {
+            partBytes[r.index] = 0;
+            await partFile.delete();
+          }
 
-      final isPartial = resp.statusCode == 206;
-      if (!isPartial && existing > 0) {
-        partBytes[r.index] = 0;
-        if (await partFile.exists()) await partFile.delete();
-      }
+          final curExisting = partBytes[r.index];
+          final rangeStart = r.start + curExisting;
 
-      final sink = partFile.openWrite(mode: isPartial ? FileMode.append : FileMode.write);
-      int lastNotify = 0;
-      try {
-        await for (final chunk in resp.data!.stream) {
-          if (cancelToken.isCancelled) {
-            throw DioException.requestCancelled(
-              requestOptions: resp.requestOptions,
-              reason: cancelToken.cancelError?.toString() ?? 'Cancelled',
+          final resp = await dio.get<ResponseBody>(
+            url,
+            cancelToken: cancelToken,
+            options: Options(
+              responseType: ResponseType.stream,
+              headers: {'Range': 'bytes=$rangeStart-${r.end}'},
+              followRedirects: true,
+              validateStatus: (s) => s != null && (s == 200 || s == 206),
+            ),
+          );
+
+          final isPartial = resp.statusCode == 206;
+          if (!isPartial && curExisting > 0) {
+            partBytes[r.index] = 0;
+            if (await partFile.exists()) await partFile.delete();
+          }
+
+          final sink =
+              partFile.openWrite(mode: isPartial ? FileMode.append : FileMode.write);
+          int lastNotify = 0;
+          try {
+            await for (final chunk in resp.data!.stream) {
+              if (cancelToken.isCancelled) {
+                throw DioException.requestCancelled(
+                  requestOptions: resp.requestOptions,
+                  reason: cancelToken.cancelError?.toString() ?? 'Cancelled',
+                );
+              }
+              sink.add(chunk);
+              partBytes[r.index] += chunk.length;
+              final now = sw.elapsedMilliseconds;
+              if (now - lastNotify >= 180) {
+                lastNotify = now;
+                emitProgress();
+              }
+            }
+            await sink.flush();
+          } finally {
+            await sink.close();
+          }
+
+          final actualLen = await partFile.length();
+          if (actualLen != expectedLen) {
+            throw FileSystemException(
+              'Segment ${r.index} incomplete ($actualLen / $expectedLen bytes)',
+              partFile.path,
             );
           }
-          sink.add(chunk);
-          partBytes[r.index] += chunk.length;
-          final now = sw.elapsedMilliseconds;
-          if (now - lastNotify >= 180) {
-            lastNotify = now;
-            emitProgress();
+          partDone[r.index] = true;
+          emitProgress();
+          return;
+        } on DioException catch (e) {
+          if (cancelToken.isCancelled || CancelToken.isCancel(e)) rethrow;
+          final sc = e.response?.statusCode;
+          if (sc == 403 || sc == 404 || sc == 416 || attempt == maxSegmentAttempts) {
+            rethrow;
           }
+          await Future<void>.delayed(Duration(milliseconds: 500 * attempt));
+        } catch (_) {
+          if (cancelToken.isCancelled || attempt == maxSegmentAttempts) rethrow;
+          await Future<void>.delayed(Duration(milliseconds: 500 * attempt));
         }
-        await sink.flush();
-      } finally {
-        await sink.close();
       }
-
-      final expectedLen = r.end - r.start + 1;
-      final actualLen = await partFile.length();
-      if (actualLen != expectedLen) {
-        throw FileSystemException(
-          'Segment ${r.index} incomplete ($actualLen / $expectedLen bytes)',
-          partFile.path,
-        );
-      }
-      partDone[r.index] = true;
-      emitProgress();
     }));
 
     // Merge verified segments sequentially into .download then rename
@@ -294,105 +323,129 @@ class SegmentedDownloader {
     required void Function(DownloadProgressStats stats) onProgress,
   }) async {
     final tempFile = File('$destPath.download');
-    int existingBytes = await tempFile.exists() ? await tempFile.length() : 0;
-    if (fallbackTotalBytes > 0 && existingBytes >= fallbackTotalBytes) {
-      existingBytes = 0;
-      await tempFile.delete();
-    }
+    const maxAttempts = 3;
 
-    final headers = <String, dynamic>{};
-    if (existingBytes > 0) {
-      headers['Range'] = 'bytes=$existingBytes-';
-    }
-
-    final resp = await dio.get<ResponseBody>(
-      url,
-      cancelToken: cancelToken,
-      options: Options(
-        responseType: ResponseType.stream,
-        headers: headers,
-        followRedirects: true,
-        validateStatus: (s) => s != null && s >= 200 && s < 400,
-      ),
-    );
-
-    final isPartial = resp.statusCode == 206 && existingBytes > 0;
-    if (!isPartial && await tempFile.exists()) {
-      existingBytes = 0;
-      await tempFile.delete();
-    }
-
-    final lenHeader = resp.headers.value('content-length');
-    final remLen = lenHeader != null ? int.tryParse(lenHeader) ?? 0 : 0;
-    final totalBytes = isPartial
-        ? (existingBytes + remLen)
-        : (remLen > 0 ? remLen : fallbackTotalBytes);
-
-    final sink = tempFile.openWrite(mode: isPartial ? FileMode.append : FileMode.write);
-    final sw = Stopwatch()..start();
-    int received = existingBytes;
-    int lastWindowMs = 0;
-    int lastWindowBytes = existingBytes;
-    double currentSpeed = 0.0;
-
-    try {
-      await for (final chunk in resp.data!.stream) {
-        if (cancelToken.isCancelled) {
-          throw DioException.requestCancelled(
-            requestOptions: resp.requestOptions,
-            reason: cancelToken.cancelError?.toString() ?? 'Cancelled',
-          );
+    for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        int existingBytes = await tempFile.exists() ? await tempFile.length() : 0;
+        if (fallbackTotalBytes > 0 && existingBytes >= fallbackTotalBytes) {
+          existingBytes = 0;
+          await tempFile.delete();
         }
-        sink.add(chunk);
-        received += chunk.length;
 
-        final nowMs = sw.elapsedMilliseconds;
-        final dt = (nowMs - lastWindowMs) / 1000.0;
-        if (dt >= 0.25) {
-          currentSpeed = (received - lastWindowBytes).clamp(0, totalBytes > 0 ? totalBytes : received) / dt;
-          lastWindowMs = nowMs;
-          lastWindowBytes = received;
+        final headers = <String, dynamic>{};
+        if (existingBytes > 0) {
+          headers['Range'] = 'bytes=$existingBytes-';
+        }
 
-          final avgSpeed = nowMs > 300 ? (received - existingBytes) / (nowMs / 1000.0) : currentSpeed;
-          final eff = currentSpeed > 1024 ? currentSpeed : avgSpeed;
-          final eta = (totalBytes > 0 && eff > 1024)
-              ? ((totalBytes - received).clamp(0, totalBytes) / eff).round()
-              : null;
+        final resp = await dio.get<ResponseBody>(
+          url,
+          cancelToken: cancelToken,
+          options: Options(
+            responseType: ResponseType.stream,
+            headers: headers,
+            followRedirects: true,
+            validateStatus: (s) => s != null && s >= 200 && s < 400,
+          ),
+        );
 
+        final isPartial = resp.statusCode == 206 && existingBytes > 0;
+        if (!isPartial && await tempFile.exists()) {
+          existingBytes = 0;
+          await tempFile.delete();
+        }
+
+        final lenHeader = resp.headers.value('content-length');
+        final remLen = lenHeader != null ? int.tryParse(lenHeader) ?? 0 : 0;
+        final totalBytes = isPartial
+            ? (existingBytes + remLen)
+            : (remLen > 0 ? remLen : fallbackTotalBytes);
+
+        final sink =
+            tempFile.openWrite(mode: isPartial ? FileMode.append : FileMode.write);
+        final sw = Stopwatch()..start();
+        int received = existingBytes;
+        int lastWindowMs = 0;
+        int lastWindowBytes = existingBytes;
+        double currentSpeed = 0.0;
+
+        try {
+          await for (final chunk in resp.data!.stream) {
+            if (cancelToken.isCancelled) {
+              throw DioException.requestCancelled(
+                requestOptions: resp.requestOptions,
+                reason: cancelToken.cancelError?.toString() ?? 'Cancelled',
+              );
+            }
+            sink.add(chunk);
+            received += chunk.length;
+
+            final nowMs = sw.elapsedMilliseconds;
+            final dt = (nowMs - lastWindowMs) / 1000.0;
+            if (dt >= 0.25) {
+              currentSpeed = (received - lastWindowBytes)
+                      .clamp(0, totalBytes > 0 ? totalBytes : received) /
+                  dt;
+              lastWindowMs = nowMs;
+              lastWindowBytes = received;
+
+              final avgSpeed = nowMs > 300
+                  ? (received - existingBytes) / (nowMs / 1000.0)
+                  : currentSpeed;
+              final eff = currentSpeed > 1024 ? currentSpeed : avgSpeed;
+              final eta = (totalBytes > 0 && eff > 1024)
+                  ? ((totalBytes - received).clamp(0, totalBytes) / eff).round()
+                  : null;
+
+              onProgress(DownloadProgressStats(
+                downloadedBytes: received,
+                totalBytes: totalBytes,
+                currentSpeedBytesPerSec: currentSpeed,
+                averageSpeedBytesPerSec: avgSpeed,
+                etaSeconds: eta,
+                activeParts: 1,
+                completedParts: 0,
+                totalParts: 1,
+                supportsRange: supportsRange,
+              ));
+            }
+          }
+          await sink.flush();
+          final totalElapsed = sw.elapsedMilliseconds / 1000.0;
+          final avgFinal = totalElapsed > 0.01
+              ? (received - existingBytes) / totalElapsed
+              : 0.0;
           onProgress(DownloadProgressStats(
             downloadedBytes: received,
-            totalBytes: totalBytes,
-            currentSpeedBytesPerSec: currentSpeed,
-            averageSpeedBytesPerSec: avgSpeed,
-            etaSeconds: eta,
-            activeParts: 1,
-            completedParts: 0,
+            totalBytes: totalBytes > 0 ? totalBytes : received,
+            currentSpeedBytesPerSec: avgFinal,
+            averageSpeedBytesPerSec: avgFinal,
+            etaSeconds: 0,
+            activeParts: 0,
+            completedParts: 1,
             totalParts: 1,
             supportsRange: supportsRange,
           ));
+        } finally {
+          await sink.close();
         }
-      }
-      await sink.flush();
-      final totalElapsed = sw.elapsedMilliseconds / 1000.0;
-      final avgFinal = totalElapsed > 0.01 ? (received - existingBytes) / totalElapsed : 0.0;
-      onProgress(DownloadProgressStats(
-        downloadedBytes: received,
-        totalBytes: totalBytes > 0 ? totalBytes : received,
-        currentSpeedBytesPerSec: avgFinal,
-        averageSpeedBytesPerSec: avgFinal,
-        etaSeconds: 0,
-        activeParts: 0,
-        completedParts: 1,
-        totalParts: 1,
-        supportsRange: supportsRange,
-      ));
-    } finally {
-      await sink.close();
-    }
 
-    final destFile = File(destPath);
-    if (await destFile.exists()) await destFile.delete();
-    await tempFile.rename(destPath);
+        final destFile = File(destPath);
+        if (await destFile.exists()) await destFile.delete();
+        await tempFile.rename(destPath);
+        return;
+      } on DioException catch (e) {
+        if (cancelToken.isCancelled || CancelToken.isCancel(e)) rethrow;
+        final sc = e.response?.statusCode;
+        if (sc == 403 || sc == 404 || sc == 416 || attempt == maxAttempts) {
+          rethrow;
+        }
+        await Future<void>.delayed(Duration(milliseconds: 600 * attempt));
+      } catch (_) {
+        if (cancelToken.isCancelled || attempt == maxAttempts) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 600 * attempt));
+      }
+    }
   }
 
   /// Calculates total already-downloaded bytes across `.partN` or `.download` files

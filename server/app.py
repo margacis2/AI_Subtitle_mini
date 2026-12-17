@@ -7,6 +7,7 @@ translation for Windows, Linux, Termux (CPU), or Google Colab temporary sessions
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import os
 import tempfile
@@ -19,9 +20,13 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadF
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-app = FastAPI(title="AI Subtitle Mini 2.0 Remote Server", version="2.0.0")
+app = FastAPI(title="AI Subtitle Mini 2.0.4 Remote Server", version="2.0.4")
 
 API_TOKEN = os.environ.get("AISUB_API_TOKEN", "").strip()
+BIND_HOST = os.environ.get("AISUB_HOST", "0.0.0.0").strip()
+ALLOW_UNAUTHENTICATED = (
+    os.environ.get("AISUB_ALLOW_UNAUTHENTICATED", "").strip() == "1"
+)
 DEFAULT_WHISPER_MODEL = os.environ.get("AISUB_WHISPER_MODEL", "small")
 _whisper_cache: Dict[str, Any] = {}
 _translator_cache: Dict[str, Any] = {}
@@ -40,13 +45,26 @@ def _detect_device() -> tuple[str, str]:
     return ("cpu", "int8")
 
 
+def _is_localhost_bind(host: str) -> bool:
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
 def _verify_auth(authorization: Optional[str] = Header(default=None)) -> None:
     if not API_TOKEN:
-        return
-    if not authorization:
-        raise HTTPException(status_code=401, detail="Missing Authorization header")
-    token = authorization.replace("Bearer ", "", 1).strip()
-    if token != API_TOKEN:
+        if _is_localhost_bind(BIND_HOST) or ALLOW_UNAUTHENTICATED:
+            return
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "AISUB_API_TOKEN is required when binding to a non-localhost interface. "
+                "Configure AISUB_API_TOKEN or bind to 127.0.0.1 (or explicitly set "
+                "AISUB_ALLOW_UNAUTHENTICATED=1 for trusted LAN testing)."
+            ),
+        )
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing Bearer Authorization header")
+    token = authorization[len("Bearer ") :].strip()
+    if not hmac.compare_digest(token, API_TOKEN):
         raise HTTPException(status_code=403, detail="Invalid authentication token")
 
 
@@ -366,4 +384,11 @@ if __name__ == "__main__":
     import uvicorn
 
     port = int(os.environ.get("PORT", "8000"))
-    uvicorn.run(app, host="0.0.0.0", port=port)
+    if not API_TOKEN and not _is_localhost_bind(BIND_HOST) and not ALLOW_UNAUTHENTICATED:
+        print(
+            "[WARNING] Binding to "
+            f"{BIND_HOST}:{port} without AISUB_API_TOKEN. "
+            "Protected endpoints will reject requests (HTTP 503) until AISUB_API_TOKEN is set "
+            "or AISUB_HOST=127.0.0.1 is used."
+        )
+    uvicorn.run(app, host=BIND_HOST, port=port)

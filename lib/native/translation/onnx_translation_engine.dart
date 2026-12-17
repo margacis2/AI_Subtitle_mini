@@ -7,6 +7,7 @@ import 'package:onnxruntime/onnxruntime.dart';
 // ignore: implementation_imports
 import 'package:onnxruntime/src/bindings/onnxruntime_bindings_generated.dart' as ort_bg;
 import '../bindings/native_engine_ffi.dart';
+import '../../domain/services/translation_cache_glossary.dart';
 import 'unigram_tokenizer.dart';
 
 class TranslationException implements Exception {
@@ -196,6 +197,7 @@ class OnnxTranslationEngine {
     String? packLocalPath,
     int? cueIndex,
     int threads = 2,
+    String? previousContext,
   }) async {
     final clean = text.trim();
     if (clean.isEmpty) return clean;
@@ -243,13 +245,37 @@ class OnnxTranslationEngine {
     final segments = _segmentMixedDialogue(strippedText, src, tgt);
     String translatedDialogue;
     if (segments.length == 1 && segments[0].isSourceScript) {
-      translatedDialogue = _runSeq2Seq(
-        text: strippedText,
-        sourceLang: src,
-        targetLang: tgt,
-        isNllb: isNllb,
-        cueIndex: cueIndex,
-      );
+      String? contextualResult;
+      final prev = previousContext?.trim() ?? '';
+      final wordCount = strippedText.split(RegExp(r'\s+')).length;
+      if (prev.isNotEmpty && wordCount <= 6) {
+        try {
+          final combined = _runSeq2Seq(
+            text: '$prev\n$strippedText',
+            sourceLang: src,
+            targetLang: tgt,
+            isNllb: isNllb,
+            cueIndex: cueIndex,
+          );
+          final lines = combined
+              .split('\n')
+              .map((s) => s.trim())
+              .where((s) => s.isNotEmpty)
+              .toList();
+          if (lines.length == 2 && lines.last.isNotEmpty) {
+            contextualResult = lines.last;
+          }
+        } catch (_) {}
+      }
+
+      translatedDialogue = contextualResult ??
+          _runSeq2Seq(
+            text: strippedText,
+            sourceLang: src,
+            targetLang: tgt,
+            isNllb: isNllb,
+            cueIndex: cueIndex,
+          );
     } else {
       final List<String> translatedParts = [];
       for (final seg in segments) {
@@ -588,6 +614,16 @@ class OnnxTranslationEngine {
         }
 
         if (bestId < 0 || bestId == tokenizer.eosTokenId) {
+          break;
+        }
+        final contentIds = generatedIds.length > (isNllb ? 2 : 1)
+            ? generatedIds.sublist(isNllb ? 2 : 1)
+            : const <int>[];
+        if (TranslationCacheGlossary.wouldRepeatNgram(
+          contentIds,
+          bestId,
+          ngramSize: 4,
+        )) {
           break;
         }
         generatedIds.add(bestId);

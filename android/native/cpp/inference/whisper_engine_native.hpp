@@ -12,15 +12,25 @@
 
 namespace aisub {
 
+struct NativeWord {
+  int64_t startMs;
+  int64_t endMs;
+  std::string word;
+  float probability;
+};
+
 struct NativeSegment {
   int64_t startMs;
   int64_t endMs;
   std::string text;
+  float confidence = 0.0f;
+  std::vector<NativeWord> words;
 };
 
 struct TranscribeWindowResult {
   int32_t status = 0; // 0=ok, 1=audio err, 2=model err, 3=cancelled, 4=whisper err
   std::string detectedLanguage;
+  float languageConfidence = 0.0f;
   std::string errorMessage;
   std::vector<NativeSegment> segments;
 };
@@ -43,7 +53,10 @@ public:
       bool translateToEn,
       bool normalizeAudio,
       AiSubProgressCb progressCb,
-      void* userData);
+      void* userData,
+      bool noiseReduction = false,
+      bool wordTimestamps = false,
+      bool suppressHallucinations = true);
 
   void requestCancel();
   void resetCancel();

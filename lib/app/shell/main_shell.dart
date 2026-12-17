@@ -187,7 +187,12 @@ class _MainShellState extends ConsumerState<MainShell> {
         }
       },
       child: Scaffold(
-        extendBody: glassOn,
+        // Do not extend tab bodies behind the floating GlassTabBar; otherwise
+        // bottom CTAs ("Start Transcription"), inner Scaffold FABs ("Add Media"),
+        // selection bars, and last list rows sit under the bar and become
+        // unclickable. LiquidGlassBackdropHost already fills behind the bar via
+        // transparent scaffoldBackgroundColor.
+        extendBody: false,
         body: AnimatedSwitcher(
           duration: AppTokens.animNormal,
           switchInCurve: AppTokens.animCurve,
@@ -197,45 +202,48 @@ class _MainShellState extends ConsumerState<MainShell> {
           ),
         ),
         bottomNavigationBar: glassOn
-            ? GlassTabBar.bottom(
-                selectedIndex: _currentIndex,
-                onTabSelected: _switchTab,
-                horizontalPadding: 14,
-                verticalPadding: 10,
-                barHeight: 62,
-                selectedIconColor: theme.colorScheme.primary,
-                selectedLabelColor: theme.colorScheme.primary,
-                unselectedIconColor:
-                    isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
-                unselectedLabelColor:
-                    isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
-                tabs: [
-                  const GlassTab(
-                    icon: Icon(Icons.home_outlined),
-                    activeIcon: Icon(Icons.home_rounded),
-                    label: 'Home',
-                  ),
-                  const GlassTab(
-                    icon: Icon(Icons.folder_outlined),
-                    activeIcon: Icon(Icons.folder_rounded),
-                    label: 'Library',
-                  ),
-                  const GlassTab(
-                    icon: Icon(Icons.add_circle_outline),
-                    activeIcon: Icon(Icons.add_circle_rounded),
-                    label: 'Create',
-                  ),
-                  GlassTab(
-                    icon: processingIcon(selected: false),
-                    activeIcon: processingIcon(selected: true),
-                    label: 'Processing',
-                  ),
-                  const GlassTab(
-                    icon: Icon(Icons.settings_outlined),
-                    activeIcon: Icon(Icons.settings_rounded),
-                    label: 'Settings',
-                  ),
-                ],
+            ? SafeArea(
+                top: false,
+                child: GlassTabBar.bottom(
+                  selectedIndex: _currentIndex,
+                  onTabSelected: _switchTab,
+                  horizontalPadding: 14,
+                  verticalPadding: 8,
+                  barHeight: 62,
+                  selectedIconColor: theme.colorScheme.primary,
+                  selectedLabelColor: theme.colorScheme.primary,
+                  unselectedIconColor:
+                      isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
+                  unselectedLabelColor:
+                      isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
+                  tabs: [
+                    const GlassTab(
+                      icon: Icon(Icons.home_outlined),
+                      activeIcon: Icon(Icons.home_rounded),
+                      label: 'Home',
+                    ),
+                    const GlassTab(
+                      icon: Icon(Icons.folder_outlined),
+                      activeIcon: Icon(Icons.folder_rounded),
+                      label: 'Library',
+                    ),
+                    const GlassTab(
+                      icon: Icon(Icons.add_circle_outline),
+                      activeIcon: Icon(Icons.add_circle_rounded),
+                      label: 'Create',
+                    ),
+                    GlassTab(
+                      icon: processingIcon(selected: false),
+                      activeIcon: processingIcon(selected: true),
+                      label: 'Processing',
+                    ),
+                    const GlassTab(
+                      icon: Icon(Icons.settings_outlined),
+                      activeIcon: Icon(Icons.settings_rounded),
+                      label: 'Settings',
+                    ),
+                  ],
+                ),
               )
             : NavigationBar(
                 selectedIndex: _currentIndex,

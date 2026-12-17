@@ -83,6 +83,14 @@ class UserSettingsNotifier extends Notifier<UserSettings> {
     if (enabled) AppHaptics.selection();
     updateSettings(state.copyWith(enableHaptics: enabled));
   }
+
+  void setNoiseReduction(bool v) => updateSettings(state.copyWith(noiseReduction: v));
+  void setWordTimestamps(bool v) => updateSettings(state.copyWith(wordTimestamps: v));
+  void setSuppressHallucinations(bool v) => updateSettings(state.copyWith(suppressHallucinations: v));
+  void setVadSilenceThreshold(double v) => updateSettings(state.copyWith(vadSilenceThreshold: v));
+  void setAutoPreventTimelineOverlap(bool v) => updateSettings(state.copyWith(autoPreventTimelineOverlap: v));
+  void setContextAwareTranslation(bool v) => updateSettings(state.copyWith(contextAwareTranslation: v));
+  void setUseTranslationMemory(bool v) => updateSettings(state.copyWith(useTranslationMemory: v));
 }
 
 final settingsProvider = NotifierProvider<UserSettingsNotifier, UserSettings>(
@@ -222,17 +230,12 @@ class JobsNotifier extends AsyncNotifier<List<ProcessingJob>> {
   }
 
   Future<void> deleteSelectedJobs(Set<String> ids) async {
-    for (final id in ids) {
-      await _db.deleteJob(id);
-    }
+    await _db.deleteJobsBatch(ids.toList());
     await loadJobs();
   }
 
   Future<void> removeFailedJobs() async {
-    final current = state.value ?? await _db.getAllJobs();
-    for (final j in current.where((j) => j.stage == JobStage.failed || j.stage == JobStage.cancelled)) {
-      await _db.deleteJob(j.id);
-    }
+    await _db.removeFailedJobs();
     await loadJobs();
   }
 

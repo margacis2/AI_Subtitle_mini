@@ -326,9 +326,39 @@ class _NewProjectScreenState extends ConsumerState<NewProjectScreen> {
     super.dispose();
   }
 
+  Widget _buildStartButton() {
+    return SizedBox(
+      width: double.infinity,
+      height: 52,
+      child: FilledButton.icon(
+        onPressed: _isLoading ? null : _createProjectsAndQueue,
+        icon: _isLoading
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
+            : const Icon(Icons.rocket_launch_rounded),
+        label: Text(
+          _selectedSubtitlePath != null
+              ? 'Import into Subtitle Editor'
+              : (_selectedMediaList.length > 1
+                  ? 'Queue ${_selectedMediaList.length} Files'
+                  : 'Start Transcription'),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final pinStartButton =
+        !keyboardOpen && MediaQuery.sizeOf(context).height >= 520;
     final modelsAsync = ref.watch(whisperModelsProvider);
     final installedModels = modelsAsync.maybeWhen(
       data: (list) => list.where((m) => m.isInstalled).toList(),
@@ -337,9 +367,12 @@ class _NewProjectScreenState extends ConsumerState<NewProjectScreen> {
 
     return Scaffold(
       appBar: const StudioAppBar(title: Text('New Transcription')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      body: Column(
         children: [
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
           // 1. Media Selection
           Text('1. SELECT MEDIA OR SUBTITLE FILE', style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.primary, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
@@ -437,13 +470,39 @@ class _NewProjectScreenState extends ConsumerState<NewProjectScreen> {
             if (installedModels.isEmpty)
               Card(
                 color: Colors.amber.withAlpha(20),
-                child: ListTile(
-                  leading: const Icon(Icons.warning_amber_rounded, color: Colors.amber),
-                  title: const Text('No Whisper Models Installed'),
-                  subtitle: const Text('Download Tiny Q5_1 or Base Q5_1 (~31–57 MB) in AI Models.'),
-                  trailing: FilledButton(
-                    onPressed: () => context.push('/models'),
-                    child: const Text('Get Models'),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.warning_amber_rounded,
+                        color: Colors.amber,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'No Whisper Models Installed',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Download Tiny Q5_1 or Base Q5_1 (~31–57 MB) in AI Models.',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: () => context.push('/models'),
+                        child: const Text('Get Models'),
+                      ),
+                    ],
                   ),
                 ),
               )
@@ -621,23 +680,21 @@ class _NewProjectScreenState extends ConsumerState<NewProjectScreen> {
             },
           ),
 
-          const SizedBox(height: 24),
-          SizedBox(
-            height: 52,
-            child: FilledButton.icon(
-              onPressed: _isLoading ? null : _createProjectsAndQueue,
-              icon: _isLoading
-                  ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.rocket_launch_rounded),
-              label: Text(
-                _selectedSubtitlePath != null
-                    ? 'Import into Subtitle Editor'
-                    : (_selectedMediaList.length > 1
-                        ? 'Queue ${_selectedMediaList.length} Files'
-                        : 'Start Transcription'),
+          if (!pinStartButton) ...[
+            const SizedBox(height: 24),
+            _buildStartButton(),
+          ],
+        ],
+      ),
+          ),
+          if (pinStartButton)
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: _buildStartButton(),
               ),
             ),
-          ),
         ],
       ),
     );

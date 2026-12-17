@@ -49,7 +49,7 @@ char* allocCString(const std::string& s) {
 extern "C" {
 
 AI_SUB_EXPORT const char* ai_sub_engine_version(void) {
-  return "ai_sub_engine/2.0.0 (whisper.cpp + native VAD)";
+  return "ai_sub_engine/2.0.4 (whisper.cpp + VAD + word-ts + anti-hallucination)";
 }
 
 AI_SUB_EXPORT int32_t ai_sub_probe_capabilities(AiSubCapabilities* out_caps) {
@@ -143,6 +143,43 @@ AI_SUB_EXPORT void ai_sub_free_chunk_plan(AiSubChunkPlan* chunks) {
   }
 }
 
+static void serializeTranscribeResultJson(
+    const aisub::TranscribeWindowResult& res,
+    bool includeWords,
+    std::ostringstream& oss) {
+  oss << "{\"status\":" << res.status
+      << ",\"detected_language\":";
+  appendJsonEscaped(oss, res.detectedLanguage);
+  oss << ",\"language_confidence\":" << res.languageConfidence
+      << ",\"error\":";
+  appendJsonEscaped(oss, res.errorMessage);
+  oss << ",\"segments\":[";
+  for (size_t i = 0; i < res.segments.size(); ++i) {
+    if (i > 0) oss << ',';
+    const auto& seg = res.segments[i];
+    oss << "{\"start_ms\":" << seg.startMs
+        << ",\"end_ms\":" << seg.endMs
+        << ",\"confidence\":" << seg.confidence
+        << ",\"text\":";
+    appendJsonEscaped(oss, seg.text);
+    if (includeWords && !seg.words.empty()) {
+      oss << ",\"words\":[";
+      for (size_t w = 0; w < seg.words.size(); ++w) {
+        if (w > 0) oss << ',';
+        oss << "{\"start_ms\":" << seg.words[w].startMs
+            << ",\"end_ms\":" << seg.words[w].endMs
+            << ",\"p\":" << seg.words[w].probability
+            << ",\"word\":";
+        appendJsonEscaped(oss, seg.words[w].word);
+        oss << '}';
+      }
+      oss << ']';
+    }
+    oss << '}';
+  }
+  oss << "]}";
+}
+
 AI_SUB_EXPORT int32_t ai_sub_transcribe_window(
     const char* wav_path,
     const char* model_path,
@@ -152,6 +189,38 @@ AI_SUB_EXPORT int32_t ai_sub_transcribe_window(
     int32_t threads,
     int32_t translate_to_en,
     int32_t normalize_audio,
+    AiSubProgressCb progress_cb,
+    void* user_data,
+    char** out_json) {
+  return ai_sub_transcribe_window_ex(
+      wav_path,
+      model_path,
+      start_ms,
+      end_ms,
+      language,
+      threads,
+      translate_to_en,
+      normalize_audio,
+      0,
+      0,
+      1,
+      progress_cb,
+      user_data,
+      out_json);
+}
+
+AI_SUB_EXPORT int32_t ai_sub_transcribe_window_ex(
+    const char* wav_path,
+    const char* model_path,
+    int32_t start_ms,
+    int32_t end_ms,
+    const char* language,
+    int32_t threads,
+    int32_t translate_to_en,
+    int32_t normalize_audio,
+    int32_t noise_reduction,
+    int32_t word_timestamps,
+    int32_t suppress_hallucinations,
     AiSubProgressCb progress_cb,
     void* user_data,
     char** out_json) {
@@ -168,25 +237,13 @@ AI_SUB_EXPORT int32_t ai_sub_transcribe_window(
       translate_to_en != 0,
       normalize_audio != 0,
       progress_cb,
-      user_data);
+      user_data,
+      noise_reduction != 0,
+      word_timestamps != 0,
+      suppress_hallucinations != 0);
 
   std::ostringstream oss;
-  oss << "{\"status\":" << res.status
-      << ",\"detected_language\":";
-  appendJsonEscaped(oss, res.detectedLanguage);
-  oss << ",\"error\":";
-  appendJsonEscaped(oss, res.errorMessage);
-  oss << ",\"segments\":[";
-  for (size_t i = 0; i < res.segments.size(); ++i) {
-    if (i > 0) oss << ',';
-    oss << "{\"start_ms\":" << res.segments[i].startMs
-        << ",\"end_ms\":" << res.segments[i].endMs
-        << ",\"text\":";
-    appendJsonEscaped(oss, res.segments[i].text);
-    oss << '}';
-  }
-  oss << "]}";
-
+  serializeTranscribeResultJson(res, word_timestamps != 0, oss);
   *out_json = allocCString(oss.str());
   return res.status;
 }

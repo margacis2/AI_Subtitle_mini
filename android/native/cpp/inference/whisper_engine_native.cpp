@@ -2,8 +2,10 @@
 #include "../audio/audio_processor.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <filesystem>
+#include <sstream>
 #include <thread>
 
 namespace aisub {
@@ -44,7 +46,59 @@ std::string trimAscii(const std::string& s) {
 }
 
 bool isBlankMarker(const std::string& text) {
-  return text.empty() || text == "[BLANK_AUDIO]" || text == "(blank audio)" || text == "[Music]";
+  return text.empty() ||
+      text == "[BLANK_AUDIO]" ||
+      text == "(blank audio)" ||
+      text == "[Music]" ||
+      text == "[Applause]" ||
+      text == "[SOUND]" ||
+      text == "...";
+}
+
+std::string toLowerAscii(std::string s) {
+  for (char& ch : s) {
+    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  }
+  return s;
+}
+
+bool isRepetitiveHallucination(const std::string& text) {
+  if (isBlankMarker(text)) return true;
+
+  std::istringstream iss(toLowerAscii(text));
+  std::vector<std::string> words;
+  std::string w;
+  while (iss >> w) {
+    words.push_back(w);
+  }
+  if (words.size() < 6) return false;
+
+  // Detect same short phrase (1-3 words) looping >= 4 times in a single segment
+  for (size_t span = 1; span <= 3 && span * 4 <= words.size(); ++span) {
+    int consecutive = 1;
+    for (size_t i = span; i + span <= words.size(); i += span) {
+      bool same = true;
+      for (size_t k = 0; k < span; ++k) {
+        if (words[i - span + k] != words[i + k]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        consecutive++;
+        if (consecutive >= 4) return true;
+      } else {
+        consecutive = 1;
+      }
+    }
+  }
+  return false;
+}
+
+bool isSpecialWhisperToken(const char* tokText) {
+  if (!tokText || tokText[0] == '\0') return true;
+  if (tokText[0] == '[' && tokText[1] == '_') return true;
+  return false;
 }
 
 } // namespace
@@ -146,7 +200,10 @@ TranscribeWindowResult WhisperEngineNative::transcribeWindow(
     bool translateToEn,
     bool normalizeAudio,
     AiSubProgressCb progressCb,
-    void* userData) {
+    void* userData,
+    bool noiseReduction,
+    bool wordTimestamps,
+    bool suppressHallucinations) {
   TranscribeWindowResult result;
 
   if (isCancelRequested()) {
@@ -158,7 +215,7 @@ TranscribeWindowResult WhisperEngineNative::transcribeWindow(
   // Stream ONLY the target window PCM into memory
   std::vector<float> pcmf32;
   std::string audioErr;
-  if (!AudioProcessor::loadPcmWindow(wavPath, startMs, endMs, normalizeAudio, pcmf32, audioErr)) {
+  if (!AudioProcessor::loadPcmWindow(wavPath, startMs, endMs, normalizeAudio, pcmf32, audioErr, noiseReduction)) {
     result.status = 1;
     result.errorMessage = audioErr;
     return result;
@@ -197,6 +254,13 @@ TranscribeWindowResult WhisperEngineNative::transcribeWindow(
   wparams.no_context = false;
   wparams.single_segment = false;
   wparams.max_tokens = 0;
+  wparams.token_timestamps = wordTimestamps;
+  wparams.suppress_blank = true;
+  wparams.suppress_non_speech_tokens = suppressHallucinations;
+  if (suppressHallucinations) {
+    wparams.entropy_thold = 2.4f;
+    wparams.logprob_thold = -1.0f;
+  }
 
   if (language.empty() || language == "auto") {
     wparams.language = "auto";
@@ -239,11 +303,29 @@ TranscribeWindowResult WhisperEngineNative::transcribeWindow(
 
   const int nSeg = whisper_full_n_segments(ctx_);
   result.segments.reserve(static_cast<size_t>(std::max(0, nSeg)));
+  double segProbTotal = 0.0;
+  int segProbCount = 0;
+  std::string lastCleanLower;
+  int consecutiveDupCount = 0;
+
   for (int i = 0; i < nSeg; ++i) {
     const char* rawText = whisper_full_get_segment_text(ctx_, i);
     if (!rawText) continue;
     const std::string clean = trimAscii(rawText);
-    if (isBlankMarker(clean)) continue;
+    if (suppressHallucinations ? isRepetitiveHallucination(clean) : isBlankMarker(clean)) {
+      continue;
+    }
+
+    const std::string cleanLower = toLowerAscii(clean);
+    if (suppressHallucinations && !cleanLower.empty() && cleanLower == lastCleanLower) {
+      consecutiveDupCount++;
+      if (consecutiveDupCount >= 2) {
+        continue;
+      }
+    } else {
+      consecutiveDupCount = 0;
+      lastCleanLower = cleanLower;
+    }
 
     // Whisper returns timestamps in 10ms units relative to chunk start
     const int64_t relT0 = whisper_full_get_segment_t0(ctx_, i) * 10LL;
@@ -251,8 +333,84 @@ TranscribeWindowResult WhisperEngineNative::transcribeWindow(
     const int64_t absStart = std::max<int64_t>(0, startMs + relT0);
     const int64_t absEnd = std::max<int64_t>(absStart + 250, startMs + relT1);
 
-    result.segments.push_back({absStart, absEnd, clean});
+    // Aggregate real token probabilities and optional word timestamps
+    const int nTokens = whisper_full_n_tokens(ctx_, i);
+    double probSum = 0.0;
+    int probCount = 0;
+    std::vector<NativeWord> words;
+    std::string curWord;
+    int64_t curWordStart = absStart;
+    int64_t curWordEnd = absStart;
+    double curWordProbSum = 0.0;
+    int curWordTokCount = 0;
+
+    for (int t = 0; t < nTokens; ++t) {
+      const char* tokText = whisper_full_get_token_text(ctx_, i, t);
+      if (isSpecialWhisperToken(tokText)) continue;
+      const whisper_token_data td = whisper_full_get_token_data(ctx_, i, t);
+      probSum += td.p;
+      probCount++;
+
+      if (wordTimestamps) {
+        std::string piece(tokText);
+        const bool startsNewWord = !piece.empty() && (piece[0] == ' ' || piece[0] == '\n');
+        const int64_t tokStart = std::max<int64_t>(absStart, startMs + td.t0 * 10LL);
+        const int64_t tokEnd = std::max<int64_t>(tokStart + 40, startMs + td.t1 * 10LL);
+
+        if (startsNewWord && !curWord.empty()) {
+          const std::string trimmedWord = trimAscii(curWord);
+          if (!trimmedWord.empty()) {
+            words.push_back({
+              curWordStart,
+              std::max(curWordStart + 40, curWordEnd),
+              trimmedWord,
+              curWordTokCount > 0 ? static_cast<float>(curWordProbSum / curWordTokCount) : 0.0f,
+            });
+          }
+          curWord.clear();
+          curWordProbSum = 0.0;
+          curWordTokCount = 0;
+        }
+        if (curWord.empty()) {
+          curWordStart = tokStart;
+        }
+        curWord += piece;
+        curWordEnd = tokEnd;
+        curWordProbSum += td.p;
+        curWordTokCount++;
+      }
+    }
+
+    if (wordTimestamps && !curWord.empty()) {
+      const std::string trimmedWord = trimAscii(curWord);
+      if (!trimmedWord.empty()) {
+        words.push_back({
+          curWordStart,
+          std::max(curWordStart + 40, curWordEnd),
+          trimmedWord,
+          curWordTokCount > 0 ? static_cast<float>(curWordProbSum / curWordTokCount) : 0.0f,
+        });
+      }
+    }
+
+    const float segConf = probCount > 0 ? static_cast<float>(probSum / probCount) : 0.0f;
+    if (probCount > 0) {
+      segProbTotal += segConf;
+      segProbCount++;
+    }
+
+    NativeSegment segItem;
+    segItem.startMs = absStart;
+    segItem.endMs = absEnd;
+    segItem.text = clean;
+    segItem.confidence = segConf;
+    segItem.words = std::move(words);
+    result.segments.push_back(std::move(segItem));
   }
+
+  result.languageConfidence = segProbCount > 0
+      ? static_cast<float>(segProbTotal / segProbCount)
+      : 0.0f;
 
   result.status = 0;
   return result;

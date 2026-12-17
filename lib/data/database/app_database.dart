@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
@@ -14,6 +15,16 @@ class AppDatabase {
   AppDatabase._internal();
 
   Database? _db;
+  String? _overrideDbPathForTest;
+
+  @visibleForTesting
+  Future<void> useCustomPathForTest(String? dbPath) async {
+    if (_db != null) {
+      await _db!.close();
+      _db = null;
+    }
+    _overrideDbPathForTest = dbPath;
+  }
 
   Future<Database> get database async {
     if (_db != null) return _db!;
@@ -30,12 +41,17 @@ class AppDatabase {
   }
 
   Future<Database> _initDb() async {
-    final docsDir = await getApplicationDocumentsDirectory();
-    final dbPath = p.join(docsDir.path, 'ai_subtitle_studio.db');
+    final String dbPath;
+    if (_overrideDbPathForTest != null) {
+      dbPath = _overrideDbPathForTest!;
+    } else {
+      final docsDir = await getApplicationDocumentsDirectory();
+      dbPath = p.join(docsDir.path, 'ai_subtitle_studio.db');
+    }
 
     return await openDatabase(
       dbPath,
-      version: 5,
+      version: 6,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
         await db.rawQuery('PRAGMA journal_mode = WAL');
@@ -69,6 +85,9 @@ class AppDatabase {
           await _safeAlter(db, 'ALTER TABLE processing_jobs ADD COLUMN remote_server_id TEXT');
           await _safeAlter(db, 'ALTER TABLE processing_jobs ADD COLUMN upload_progress REAL');
           await _createV5Tables(db);
+        }
+        if (oldVersion < 6) {
+          await _createV6TablesAndIndexes(db);
         }
       },
       onCreate: (db, version) async {
@@ -168,6 +187,7 @@ class AppDatabase {
 
         await _createV4Tables(db);
         await _createV5Tables(db);
+        await _createV6TablesAndIndexes(db);
       },
     );
   }
@@ -253,6 +273,151 @@ class AppDatabase {
         updated_at TEXT NOT NULL
       )
     ''');
+  }
+
+  Future<void> _createV6TablesAndIndexes(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS translation_memory (
+        cache_key TEXT PRIMARY KEY,
+        source_lang TEXT NOT NULL,
+        target_lang TEXT NOT NULL,
+        source_text TEXT NOT NULL,
+        translated_text TEXT NOT NULL,
+        model_id TEXT NOT NULL,
+        hit_count INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS terminology_glossary (
+        id TEXT PRIMARY KEY,
+        source_term TEXT NOT NULL,
+        target_term TEXT NOT NULL,
+        source_lang TEXT NOT NULL,
+        target_lang TEXT NOT NULL,
+        case_sensitive INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      )
+    ''');
+
+    await _safeAlter(
+      db,
+      'CREATE INDEX IF NOT EXISTS idx_jobs_stage_priority ON processing_jobs(stage, priority, created_at)',
+    );
+    await _safeAlter(
+      db,
+      'CREATE INDEX IF NOT EXISTS idx_benchmarks_created ON processing_benchmarks(created_at DESC)',
+    );
+    await _safeAlter(
+      db,
+      'CREATE INDEX IF NOT EXISTS idx_tm_lang_pair ON translation_memory(source_lang, target_lang, updated_at DESC)',
+    );
+    await _safeAlter(
+      db,
+      'CREATE INDEX IF NOT EXISTS idx_glossary_lang_pair ON terminology_glossary(source_lang, target_lang)',
+    );
+  }
+
+  // --- TRANSLATION MEMORY & TERMINOLOGY GLOSSARY ---
+  Future<String?> getTranslationMemory({
+    required String cacheKey,
+  }) async {
+    final db = await database;
+    final rows = await db.query(
+      'translation_memory',
+      columns: ['translated_text'],
+      where: 'cache_key = ?',
+      whereArgs: [cacheKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    await db.rawUpdate(
+      'UPDATE translation_memory SET hit_count = hit_count + 1, updated_at = ? WHERE cache_key = ?',
+      [DateTime.now().toIso8601String(), cacheKey],
+    );
+    return rows.first['translated_text'] as String?;
+  }
+
+  Future<void> putTranslationMemory({
+    required String cacheKey,
+    required String sourceLang,
+    required String targetLang,
+    required String sourceText,
+    required String translatedText,
+    required String modelId,
+  }) async {
+    final db = await database;
+    await db.insert(
+      'translation_memory',
+      {
+        'cache_key': cacheKey,
+        'source_lang': sourceLang,
+        'target_lang': targetLang,
+        'source_text': sourceText,
+        'translated_text': translatedText,
+        'model_id': modelId,
+        'hit_count': 1,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<int> getTranslationMemoryCount() async {
+    final db = await database;
+    final res = await db.rawQuery('SELECT COUNT(*) as cnt FROM translation_memory');
+    return (res.first['cnt'] as int?) ?? 0;
+  }
+
+  Future<void> clearTranslationMemory() async {
+    final db = await database;
+    await db.delete('translation_memory');
+  }
+
+  Future<List<Map<String, dynamic>>> getGlossaryTerms({
+    String? sourceLang,
+    String? targetLang,
+  }) async {
+    final db = await database;
+    if (sourceLang != null && targetLang != null) {
+      return await db.query(
+        'terminology_glossary',
+        where: '(source_lang = ? OR source_lang = ?) AND (target_lang = ? OR target_lang = ?)',
+        whereArgs: [sourceLang, '*', targetLang, '*'],
+        orderBy: 'LENGTH(source_term) DESC',
+      );
+    }
+    return await db.query('terminology_glossary', orderBy: 'created_at DESC');
+  }
+
+  Future<void> upsertGlossaryTerm({
+    required String id,
+    required String sourceTerm,
+    required String targetTerm,
+    required String sourceLang,
+    required String targetLang,
+    bool caseSensitive = false,
+  }) async {
+    final db = await database;
+    await db.insert(
+      'terminology_glossary',
+      {
+        'id': id,
+        'source_term': sourceTerm,
+        'target_term': targetTerm,
+        'source_lang': sourceLang,
+        'target_lang': targetLang,
+        'case_sensitive': caseSensitive ? 1 : 0,
+        'created_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteGlossaryTerm(String id) async {
+    final db = await database;
+    await db.delete('terminology_glossary', where: 'id = ?', whereArgs: [id]);
   }
 
   // --- GRANTED FOLDERS & MEDIA LIBRARY ---
@@ -506,13 +671,38 @@ class AppDatabase {
     await db.delete('processing_jobs', where: 'id = ?', whereArgs: [id]);
   }
 
+  Future<void> deleteJobsBatch(List<String> ids) async {
+    if (ids.isEmpty) return;
+    final db = await database;
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final id in ids) {
+        batch.delete('processing_jobs', where: 'id = ?', whereArgs: [id]);
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
   Future<void> clearCompletedJobs() async {
     final db = await database;
-    await db.delete(
-      'processing_jobs',
-      where: 'stage IN (?, ?, ?)',
-      whereArgs: ['completed', 'failed', 'cancelled'],
-    );
+    await db.transaction((txn) async {
+      await txn.delete(
+        'processing_jobs',
+        where: 'stage IN (?, ?, ?)',
+        whereArgs: ['completed', 'failed', 'cancelled'],
+      );
+    });
+  }
+
+  Future<void> removeFailedJobs() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete(
+        'processing_jobs',
+        where: 'stage IN (?, ?)',
+        whereArgs: ['failed', 'cancelled'],
+      );
+    });
   }
 
   // --- MODEL INSTALLATIONS ---

@@ -247,9 +247,69 @@ class AiServerClient {
           if (createResp.data is Map && (createResp.data as Map)['job_id'] != null) {
             usedAsyncJobs = true;
             final remoteJobId = (createResp.data as Map)['job_id'].toString();
-            onProgress?.call(0.35, 'Uploaded. Waiting for remote worker...');
+            onProgress?.call(0.35, 'Uploaded. Streaming remote progress...');
 
-            while (true) {
+            bool gotTerminal = false;
+            try {
+              final sseResp = await dio.get<ResponseBody>(
+                '/v1/jobs/$remoteJobId/events',
+                cancelToken: cancelToken,
+                options: Options(
+                  responseType: ResponseType.stream,
+                  headers: const {'Accept': 'text/event-stream'},
+                ),
+              );
+              final stream = sseResp.data?.stream;
+              if (stream != null) {
+                final lines = stream
+                    .map<List<int>>((chunk) => chunk)
+                    .transform(utf8.decoder)
+                    .transform(const LineSplitter());
+                await for (final line in lines) {
+                  if (isCancelled?.call() == true) {
+                    try {
+                      await dio.post('/v1/jobs/$remoteJobId/cancel');
+                    } catch (_) {}
+                    throw Exception('Job cancelled by user.');
+                  }
+                  if (!line.startsWith('data:')) continue;
+                  final payload = line.substring(5).trim();
+                  if (payload.isEmpty) continue;
+                  final parsed = jsonDecode(payload);
+                  if (parsed is! Map) continue;
+                  final jobData = Map<String, dynamic>.from(parsed);
+                  final status = jobData['status']?.toString() ?? 'queued';
+                  final serverProgress =
+                      (jobData['progress'] as num?)?.toDouble() ?? 0.0;
+                  final msg = jobData['message']?.toString() ?? 'Remote $status...';
+
+                  if (status == 'completed') {
+                    responseData = jobData['result'];
+                    gotTerminal = true;
+                    break;
+                  } else if (status == 'failed') {
+                    throw Exception(
+                      jobData['error']?.toString() ?? 'Remote job failed.',
+                    );
+                  } else if (status == 'cancelled') {
+                    throw Exception('Remote job cancelled.');
+                  }
+
+                  onProgress?.call(
+                    (0.35 + serverProgress * 0.60).clamp(0.35, 0.95),
+                    msg,
+                  );
+                }
+              }
+            } catch (e) {
+              if (e.toString().contains('cancelled') ||
+                  e.toString().contains('Remote job failed')) {
+                rethrow;
+              }
+              // Fall back cleanly to polling if SSE drops or is unsupported
+            }
+
+            while (!gotTerminal) {
               if (isCancelled?.call() == true) {
                 try {
                   await dio.post('/v1/jobs/$remoteJobId/cancel');

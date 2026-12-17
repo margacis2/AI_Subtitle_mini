@@ -34,6 +34,8 @@ class DeviceDiagnostics {
   final bool cppEngineLoaded;
   final bool rustOrchestratorLoaded;
   final String nativeBackendSummary;
+  final double? appMemoryMb;
+  final double? cpuUsagePercent;
 
   const DeviceDiagnostics({
     required this.deviceModel,
@@ -64,6 +66,8 @@ class DeviceDiagnostics {
     required this.cppEngineLoaded,
     required this.rustOrchestratorLoaded,
     required this.nativeBackendSummary,
+    this.appMemoryMb,
+    this.cpuUsagePercent,
   });
 
   int get availableRamMb => availableRamBytes ~/ (1024 * 1024);
@@ -151,6 +155,8 @@ class DeviceInfoService {
             cppEngineLoaded: cppLoaded,
             rustOrchestratorLoaded: rustLoaded,
             nativeBackendSummary: backendDesc,
+            appMemoryMb: (raw['appMemoryMb'] as num?)?.toDouble(),
+            cpuUsagePercent: (raw['cpuUsagePercent'] as num?)?.toDouble(),
           );
         }
       } catch (_) {

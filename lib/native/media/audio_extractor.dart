@@ -17,6 +17,7 @@ class AudioExtractor {
     required void Function(double progress, String status) onProgress,
     String? outputDir,
     int? knownDurationMs,
+    bool applyNoiseReduction = false,
     bool Function()? isCancelled,
   }) async {
     final inputFile = File(inputPath);
@@ -47,6 +48,21 @@ class AudioExtractor {
     onProgress(0.10, 'Extracting 16kHz mono PCM track with FFmpeg...');
 
     // 1. Embedded FFmpegKit async execution with real statistics progress
+    final ffmpegArgs = <String>[
+      '-y',
+      '-i',
+      inputPath,
+      '-vn',
+      if (applyNoiseReduction) ...['-af', 'highpass=f=80,afftdn=nf=-25'],
+      '-acodec',
+      'pcm_s16le',
+      '-ar',
+      '16000',
+      '-ac',
+      '1',
+      outputPath,
+    ];
+
     if (Platform.isAndroid || Platform.isIOS) {
       final completer = Completer<ReturnCode?>();
       int? sessionId;
@@ -54,7 +70,7 @@ class AudioExtractor {
 
       try {
         final session = await FFmpegKit.executeWithArgumentsAsync(
-          ['-y', '-i', inputPath, '-vn', '-acodec', 'pcm_s16le', '-ar', '16000', '-ac', '1', outputPath],
+          ffmpegArgs,
           (completedSession) async {
             final rc = await completedSession.getReturnCode();
             if (!ReturnCode.isSuccess(rc)) {
@@ -100,19 +116,7 @@ class AudioExtractor {
     // 2. Desktop CLI ffmpeg fallback
     if (!Platform.isAndroid && !Platform.isIOS) {
       try {
-        final result = await Process.run('ffmpeg', [
-          '-y',
-          '-i',
-          inputPath,
-          '-vn',
-          '-acodec',
-          'pcm_s16le',
-          '-ar',
-          '16000',
-          '-ac',
-          '1',
-          outputPath,
-        ]);
+        final result = await Process.run('ffmpeg', ffmpegArgs);
 
         if (result.exitCode == 0 && await outputFile.exists() && (await outputFile.length()) > 44) {
           onProgress(1.0, 'Audio extraction complete.');

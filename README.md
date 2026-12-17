@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="assets/images/app_logo.png" width="110" alt="AI Subtitle Mini 2.0.3 logo" />
+<img src="assets/images/app_logo.png" width="110" alt="AI Subtitle Mini 2.0.4 logo" />
 
-# AI Subtitle Mini 2.0.3
+# AI Subtitle Mini 2.0.4
 
 **A local-first, AI-powered subtitle creation, translation, and editing studio.**
 
-Transcribe audio and video with Whisper, translate subtitles with offline neural models, edit subtitle cues with synchronized Media3 playback, and optionally use cloud, Colab/Kaggle notebooks, or self-hosted inference.
+Transcribe audio and video with Whisper, translate subtitles with offline neural models, edit subtitle cues on an interactive timeline with synchronized Media3 playback, optionally burn styled subtitles into MP4, and connect Colab/Kaggle notebooks or a self-hosted server.
 
-[![Version](https://img.shields.io/badge/Version-2.0.3-6366F1)](https://github.com/margacis2/AI_Subtitle_mini/releases/tag/v2.0.3)
+[![Version](https://img.shields.io/badge/Version-2.0.4-6366F1)](https://github.com/margacis2/AI_Subtitle_mini/releases/tag/v2.0.4)
 [![Flutter](https://img.shields.io/badge/Flutter-Application-02569B?logo=flutter&logoColor=white)](https://flutter.dev/)
 [![Dart](https://img.shields.io/badge/Dart-UI_%26_Logic-0175C2?logo=dart&logoColor=white)](https://dart.dev/)
 [![C++17](https://img.shields.io/badge/C%2B%2B17-whisper.cpp-00599C?logo=cplusplus&logoColor=white)](https://isocpp.org/)
@@ -47,25 +47,29 @@ The app is designed around local processing: users can run supported AI models o
 - Available model families include Tiny, Base, Small, and Medium; actual availability depends on the model files installed on the device.
 - Automatic language detection and optional language selection.
 - Voice Activity Detection in both on-device and Faster-Whisper server workflows.
+- Optional gentle noise reduction (80–85 Hz high-pass), optional word-level timestamps & segment confidence, anti-hallucination repetition filtering, and per-chunk error recovery.
 - Audio and video media workflows.
 
 ### Offline & online subtitle translation
 
 - ONNX Runtime-based offline translation.
 - NLLB-200 multilingual model support with searchable source- and target-language selection.
-- Segmented parallel model downloader with pause/resume, real MB/s speed, and ETA.
+- SQLite Translation Memory cache, Custom Terminology Glossary, context-aware cue continuation hints, inline HTML/ASS tag protection, individual failed-cue retry, and decoder n-gram loop prevention.
+- Segmented parallel model downloader with pause/resume, per-segment HTTP retry, real MB/s speed, and ETA.
 - Optional free online subtitle translation inside the Subtitle Editor.
 - Quantized model support where a compatible model pack is provided.
 
-The repository's device test report records a successful offline English-to-Tamil translation run covering 15 subtitle cues. Other language pairs should be considered model-dependent unless separately tested.
+The repository's device test report records a successful offline English-to-Tamil translation run covering 15 subtitle cues in v2.0.2/v2.0.3; see [DEVICE_TEST_REPORT_2.0.4.md](DEVICE_TEST_REPORT_2.0.4.md) for current 2.0.4 verification status.
 
 ### Subtitle editor
 
-- Import existing subtitle files.
-- Edit subtitle text and cue timing.
-- Translate subtitle cues.
+- Zoomable horizontal **Subtitle Timeline** with tap-to-seek and draggable cue boundary handles with overlap prevention.
+- Quality & readability validation (**CPS**, line length `> 42 chars`, overlap/empty/duplicate/duration checks) plus one-tap **Auto-Fix**.
+- Undo/Redo history, Split at Playhead, Merge, Duplicate Cue, Multi-Select bulk shift/delete, Find & Replace, and desktop keyboard shortcuts (`Ctrl+Z`, `Ctrl+Y`, `Ctrl+F`, `Space`).
+- Full styling (font family, size, color swatches, opacity, outline width, alignment, live sync delay offset, and dual-language video overlay preview).
+- Translate subtitle cues (single or side-by-side original/translated review).
 - Preview subtitles with synchronized video playback.
-- Export supported subtitle formats.
+- Live **Export Preview**, UTF-8 BOM toggle, accurate UTF-8 byte counts, **Batch Export** from Library, and optional **FFmpeg MP4 hardsub burn-in**.
 
 | Format | Import | Export |
 |---|:---:|:---:|
@@ -270,7 +274,7 @@ $env:AISUB_API_TOKEN = "replace-with-a-long-random-secret"
 export AISUB_API_TOKEN="replace-with-a-long-random-secret"
 ```
 
-If no token is configured, the server's authentication dependency allows requests without a bearer token. Do not expose such an instance to an untrusted network.
+If no token is configured and `AISUB_HOST` is non-localhost (default `0.0.0.0`), v2.0.4 enforces `AISUB_API_TOKEN` authentication by default (`HTTP 503` otherwise) unless `AISUB_ALLOW_UNAUTHENTICATED=1` is explicitly set for trusted LAN testing or `AISUB_HOST=127.0.0.1` is used.
 
 ### 4. Start the server
 
@@ -292,27 +296,27 @@ For Termux limitations, Colab tunnelling, API details, and further configuration
 
 ## Project documentation
 
+- [Changelog](CHANGELOG.md)
+- [2.0.4 Repository Audit Report](AUDIT_REPORT_2.0.4.md)
+- [2.0.4 Implementation Report](IMPLEMENTATION_REPORT_2.0.4.md)
+- [2.0.4 Device Test Report](DEVICE_TEST_REPORT_2.0.4.md)
 - [Privacy Policy](PRIVACY_POLICY.md)
-- [Implementation Report](IMPLEMENTATION_REPORT.md)
-- [Device Test Report](DEVICE_TEST_REPORT.md)
 - [Cloud Provider Comparison](CLOUD_PROVIDER_COMPARISON.md)
 - [User-hosted Server Setup Guide](docs/SERVER_SETUP_GUIDE.md)
 
 ## Test status
 
-The repository's implementation and device reports document the following results for the `2.0.3` build:
+The repository's implementation and device reports document the following results for the `2.0.4` build:
 
 | Check | Reported result |
 |---|---|
-| Flutter automated tests | 72 / 72 passed |
-| Flutter static analysis | 0 errors and 0 warnings |
-| ARM64 release APK installation | Successful on a physical Android device |
-| Offline English-to-Tamil ONNX translation | 15 / 15 subtitle cues completed |
-| Apple Liquid Glass & Theme switching | Verified on device (Light / Dark / AMOLED + Liquid Glass) |
-| About, Guide links & GitHub update check | Verified (`compareSemver`, daily throttle, widget popup test + device check) |
-| Video playback UI | Verified in portrait and landscape |
-| Cloud/browser transcription screen | Verified |
-| Windows desktop release build | Not verified; Visual Studio toolchain was unavailable |
+| Flutter automated tests | 87 / 87 passed |
+| Flutter static analysis | 0 errors and 0 warnings (48 info lints) |
+| Rust Android cross-build (`libai_sub_rust.so`) | Compiled cleanly across `arm64-v8a`, `armeabi-v7a`, `x86_64` (0 warnings) |
+| Library → Whisper Tiny Q5_1 transcription (`TECNO KI8`, Android 13) | `30.7 MB` SHA-256 download verified; `A SPY_ _ Jensen Huang.mp4` (`35.5s`) transcribed **14 cues** in `13.9s` (`0.39x RTF`, `181ms` load) |
+| Editor, Timeline, QC, Online EN→TA & SRT Export (`TECNO KI8`) | Timeline scrub, CPS/line QC warnings, 14 Tamil cues translated, `/sdcard/Download/AI Subtitles/A_SPY____Jensen_Huang.srt` (`1104 bytes`) exported |
+| Hardware & DB Telemetry (`TECNO KI8`) | `App Memory (PSS): 140.7 MB`, `CPU Utilization: Unavailable (OS restricted)`, `SQLite 3 (WAL mode, Schema v6)` verified |
+| Windows desktop release build & host `cargo test` | Blocked on this workstation (Visual Studio MSVC `link.exe` unavailable) |
 
 These are results from the project's reports, not a guarantee that every device, model, language pair, or operating-system version has been tested.
 
@@ -320,9 +324,9 @@ These are results from the project's reports, not a guarantee that every device,
 
 | ABI | Reported size |
 |---|---:|
-| ARM64-v8a | 28.6 MB |
-| ARMv7 | 34.7 MB |
-| x86_64 | 24.1 MB |
+| ARM64-v8a | 28.7 MB |
+| ARMv7 | 34.8 MB |
+| x86_64 | 24.2 MB |
 
 APK sizes can change with source code, dependencies, model packaging, and build configuration.
 

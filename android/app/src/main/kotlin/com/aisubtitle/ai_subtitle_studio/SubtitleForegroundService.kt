@@ -52,7 +52,7 @@ class SubtitleForegroundService : Service() {
                 return START_NOT_STICKY
             }
             else -> {
-                val title = intent?.getStringExtra(EXTRA_TITLE) ?: "AI Subtitle Mini 2.0"
+                val title = intent?.getStringExtra(EXTRA_TITLE) ?: "AI Subtitle Mini 2.0.4"
                 val stage = intent?.getStringExtra(EXTRA_STAGE) ?: "Processing media..."
                 val progress = intent?.getIntExtra(EXTRA_PROGRESS, -1) ?: -1
                 acquireWakeLock()
